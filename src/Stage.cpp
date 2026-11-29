@@ -887,7 +887,8 @@ static inline bool Ps2BgQuadVisible(const AnmVm *vm, ZunMatrix *viewProj)
     {
         return true;
     }
-    const f32 radius = vm->sprite->widthPx * vm->scale.x + vm->sprite->heightPx * vm->scale.y;
+    // Absolute sizes: with a flipped (negative) scale the two terms cancelled and the box came out too small.
+    const f32 radius = fabsf(vm->sprite->widthPx * vm->scale.x) + fabsf(vm->sprite->heightPx * vm->scale.y);
     ZunVec3 centre = vm->pos;
     ZunVec3 offX = vm->pos;
     ZunVec3 offY = vm->pos;

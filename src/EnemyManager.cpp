@@ -31,7 +31,13 @@ static inline bool Ps2EnemyHeadVisible(const Enemy *enemy)
         return true;
     }
     const AnmVm *vm = &enemy->primaryVm;
-    const f32 r = 0.5f * (vm->sprite->widthPx * vm->scale.x + vm->sprite->heightPx * vm->scale.y) +
+    if (vm->sprite == NULL)
+    {
+        return true; // let Draw decide, as without the cull
+    }
+    // Absolute sizes (flipped sprites have a negative scale) and the full size, not half: top-left anchored sprites
+    // extend a whole width and height from their position.
+    const f32 r = fabsf(vm->sprite->widthPx * vm->scale.x) + fabsf(vm->sprite->heightPx * vm->scale.y) +
                   TH07_PS2_ENEMY_CULL_MARGIN;
     const f32 x = enemy->pos.x + vm->offset.x;
     const f32 y = enemy->pos.y + vm->offset.y;
