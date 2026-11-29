@@ -1067,7 +1067,12 @@ void PS2GS::DrawVertices(PrimitiveType type, const InVert *verts, i32 count, boo
 
     // Pass 2: a vertex needs its colour and UV only if a triangle that uses it is not trivially rejected (all three
     // outside the same plane). The test is the one ClipEmit uses, so every emitted triangle has its attributes.
+#ifdef TH07_PS2_NO_TRIVIAL_REJECT
+    // A/B only: colour and UV are built for every vertex, as before the trivial reject. Same triangles, more EE work.
+    vertNeeded.assign(count, 1);
+#else
     vertNeeded.assign(count, 0);
+#endif
     auto mark = [&](i32 a, i32 b, i32 c) {
         if ((vertCode[a] & vertCode[b] & vertCode[c]) != 0)
             return;
