@@ -1319,6 +1319,12 @@ u32 BulletManager::OnDraw(BulletManager *arg)
             bullet = bullet->next;
         }
     }
+#if defined(__PS2__) && defined(TH07_PS2_FLUSH_AFTER_BULLETS)
+    // Profiling only: the sprite batch is deferred until the texture changes, which normally happens at the first
+    // sprite of DrawPopups, so the R3 panel charges the bullet and item vertex work to OnDrawPopups. Submitting it
+    // here moves that time to this callback. Same sprites, same order, same state.
+    g_AnmManager->Flush();
+#endif
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
 
