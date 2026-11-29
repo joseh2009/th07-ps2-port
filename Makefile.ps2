@@ -52,6 +52,10 @@ ifeq ($(TECHDEMO),1)
 EE_CXXFLAGS += -DTH07_PS2_TECHDEMO
 endif
 
+# DEFS: extra preprocessor symbols for A/B builds, without editing files. Always clean first (no header dependencies).
+#   make -f Makefile.ps2 clean && make -f Makefile.ps2 TECHDEMO=1 DEFS="TH07_PS2_NO_ENEMY_CULL TH07_PS2_NO_EFFECT_CULL"
+EE_CXXFLAGS += $(addprefix -D,$(DEFS))
+
 EE_LDFLAGS += -Wl,--wrap=fopen -L$(PS2SDK)/ports/lib -L$(GSKIT)/lib
 
 # order matters: SDL2main first, SDL2 after the libraries that depend on it
