@@ -67,6 +67,12 @@ AnmManager::AnmManager()
     this->screenshotTextureId = -1;
     memset(this->textCache, 0, sizeof(this->textCache));
     this->textureWriteGen = 0;
+#if defined(__PS2__) && !defined(TH07_PS2_NO_VB_INIT)
+    // The memset above leaves the vertex buffer pointers NULL until the first draw frame resets them. The TECHDEMO
+    // build loads a stage on the very first logic frame, and DrawLoadingSprite pushes a sprite before any reset: it
+    // was written to address 0 (TLB miss in PushSprite). TH07_PS2_NO_VB_INIT brings that back, for A/B only.
+    this->ResetVertexBuffer();
+#endif
 }
 
 AnmManager::~AnmManager()
@@ -965,9 +971,9 @@ void AnmManager::Flush()
 
 ZunResult AnmManager::PushSprite(VertexTex1DiffuseXyzrhw *spriteVertex)
 {
-    // The buffer holds 49152 vertices (8192 sprites). It has no bound check, and vertexBufferCurPtr sits right after
-    // it in the struct: a frame with more sprites wrote past the end, overwrote the pointer itself, and the next
-    // sprites went to small addresses (TLB miss). Submit what is pending and start again from the top.
+    // Safety net: the buffer holds 49152 vertices (8192 sprites) and vertexBufferCurPtr sits right after it in the
+    // struct, so writing past the end would corrupt the pointer. Submit what is pending and start again from the top.
+    // This was not the cause of the TLB miss seen in the demo build (see the constructor).
     if (this->vertexBufferCurPtr + 6 > this->spriteVertexBuffer + ARRAY_SIZE_SIGNED(this->spriteVertexBuffer))
     {
         this->Flush();
