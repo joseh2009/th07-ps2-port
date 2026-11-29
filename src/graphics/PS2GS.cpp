@@ -385,10 +385,23 @@ void PS2GS::Disable(Capabilities cap)
     }
 }
 
+// Sprites still waiting in AnmManager's vertex buffer have not reached this backend yet, so FlushPending does not cover
+// them: without this they are drawn later with the NEW state. The GLES backend submits them first in these three
+// setters, and AnmManager relies on that when a sprite changes blend mode or depth write. Opt-in until it is checked
+// on console: define TH07_PS2_BLEND_FLUSH. Risk: more, smaller batches where blend modes alternate (EE and GS time).
+static inline void Ps2FlushSprites()
+{
+#ifdef TH07_PS2_BLEND_FLUSH
+    if (g_AnmManager && g_AnmManager->spritesToDraw != 0)
+        g_AnmManager->Flush();
+#endif
+}
+
 void PS2GS::SetBlendMode(BlendMode srcMode, BlendMode dstMode)
 {
     if (blendSrc == srcMode && blendDst == dstMode)
         return;
+    Ps2FlushSprites();
     FlushPending();
     blendSrc = srcMode;
     blendDst = dstMode;
@@ -398,6 +411,7 @@ void PS2GS::SetDepthMask(bool enable)
 {
     if (depthMask == enable)
         return;
+    Ps2FlushSprites();
     FlushPending();
     depthMask = enable;
 }
@@ -406,6 +420,7 @@ void PS2GS::SetDepthFunc(DepthFunc func)
 {
     if (depthFunc == func)
         return;
+    Ps2FlushSprites();
     FlushPending();
     depthFunc = func;
 }
