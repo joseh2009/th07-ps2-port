@@ -49,3 +49,28 @@ Controls: standard pad (cross = shoot, circle = bomb, ...).
 - `TH07_PS2_VERBOSE` (on by default in `Makefile.ps2`): also prints every log line to the EE console (`printf` +
   flush). This is slow on real hardware; remove the line from `Makefile.ps2` for release builds. The on-screen exit
   log is kept either way.
+
+## A/B builds and console checks
+
+`DEFS` adds preprocessor symbols without editing files; always run `clean` first (no header dependencies):
+
+    make -f Makefile.ps2 clean && make -f Makefile.ps2 -j8 TECHDEMO=1 DEFS="TH07_PS2_BLEND_FLUSH"
+    sh tools/ps2_ab_build.sh            # every variant below, into ab-builds/
+
+| Define | Default | Effect | Risk / status |
+| --- | --- | --- | --- |
+| `TH07_PS2_NO_VB_INIT` | off | Old behaviour: vertex buffer pointers NULL until the first reset | Brings back the demo build TLB miss; A/B only |
+| `TH07_PS2_BLEND_FLUSH` | off | Submit pending sprites before blend / depth write / depth func change (as the GLES backend does) | More batches (EE and GS time); not checked on console |
+| `TH07_PS2_NO_TRIVIAL_REJECT` | off | Build colour and UV for every vertex | Host test: same triangles either way |
+| `TH07_PS2_NO_ENEMY_CULL`, `TH07_PS2_NO_EFFECT_CULL`, `TH07_PS2_NO_BG_CULL` | off | Draw everything the cull would skip | More GS / EE work |
+| `TH07_PS2_BULLET_CULL_MARGIN=100000.0f` | 64.0f | Effectively no bullet cull | More EE work |
+| `TH07_PS2_BULLET_DRAW_LIMIT=100000` | 256 | Effectively no bullet flicker | Much slower in heavy scenes |
+| `TH07_PS2_FLUSH_AFTER_BULLETS` | off | Time bullet / item vertex work in `BulletManager::OnDraw` instead of `OnDrawPopups` | Measurement only |
+
+With `TECHDEMO=1` the status line ends in `F<n>`, the frame of the current stage: compare captures at the same `F`.
+
+Known, unchanged: the PS2 build limits the pools to 512 bullets (original 1024) and 160 enemies (original 480) to save
+RAM. Spawns beyond those limits do not happen, so very dense scenes can differ from the PC game, replays included.
+
+The PCSX2 warning "Possible incorrect Q value used in COP2" at boot comes from `init_mx4sio_driver` in the ps2sdk-ports
+`ps2_drivers` library (its inlined `isCOP2Pipelined` runs two `vdiv` on purpose), not from the game.
