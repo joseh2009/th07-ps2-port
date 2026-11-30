@@ -931,12 +931,6 @@ LAB_00439350:
                 padText = "OK EMB";
             sprintf(s_StatusBuffer, "FILES %s  PAD %s  RAW %02X %02X %04X #%u", g_Ps2FilesOk ? "OK" : "?", padText,
                     (g_Ps2PadRaw >> 24) & 0xff, (g_Ps2PadRaw >> 16) & 0xff, g_Ps2PadRaw & 0xffff, g_Ps2PadReads);
-#ifdef TH07_PS2_TECHDEMO
-            // Demo build: the stage frame, to compare two builds at the same point of a replay (#N counts pad reads,
-            // which depends on when the pad became ready). AddString drops texts of 64 characters or more.
-            snprintf(s_StatusBuffer + strlen(s_StatusBuffer), 64 - strlen(s_StatusBuffer), " F%d",
-                     g_GameManager.framesThisStage);
-#endif
             ZunVec3 statusPos;
             statusPos.x = 8.0f;
             statusPos.y = 8.0f;
@@ -944,6 +938,18 @@ LAB_00439350:
             u32 savedColor = g_AsciiManager.color;
             g_AsciiManager.color = 0xffffffff;
             g_AsciiManager.AddString(&statusPos, s_StatusBuffer);
+#ifdef TH07_PS2_TECHDEMO
+            // Demo build: the stage frame, to compare two builds at the same point of a replay. Inside the play area
+            // and below the panel: at the end of the status line it was off screen, and the demo build does not redraw
+            // the border outside the play area, where a changing number would smear.
+            char frameText[16];
+            snprintf(frameText, sizeof(frameText), "F%d", g_GameManager.framesThisStage);
+            ZunVec3 framePos;
+            framePos.x = 40.0f;
+            framePos.y = 320.0f;
+            framePos.z = 0.0f;
+            g_AsciiManager.AddString(&framePos, frameText);
+#endif
             g_AsciiManager.color = savedColor;
         }
         // R3 toggles the panel on the rising edge. Bits 0x30000 mark "no pad data this frame", so they must not count.
