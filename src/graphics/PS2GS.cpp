@@ -883,6 +883,11 @@ void PS2GS::EmitTriangle(const ClipVert &a, const ClipVert &b, const ClipVert &c
     const bool uvForm = textured && batchUV;
     const f32 uvScaleU = uvForm ? (f32)boundTexture->gs.Width * 16.0f : 0.0f;
     const f32 uvScaleV = uvForm ? (f32)boundTexture->gs.Height * 16.0f : 0.0f;
+    // Read once per triangle: the byte stores into the batch may alias these members, so the compiler would reload
+    // and reconvert them to float for every vertex.
+    const f32 vpX = (f32)viewport.x, vpY = (f32)viewport.y;
+    const f32 vpW = (f32)viewport.width, vpH = (f32)viewport.height;
+    const f32 zMin = viewport.minZ, zRange = viewport.maxZ - viewport.minZ;
 
     for (int i = 0; i < 3; i++)
     {
@@ -897,11 +902,11 @@ void PS2GS::EmitTriangle(const ClipVert &a, const ClipVert &b, const ClipVert &c
         // scaleY is not an integer and sprite edges would land on fractional rows. Neighbouring quads then
         // leave a gap or overlap on a shared edge, which shows as light horizontal lines. Snapping gives
         // shared vertices identical coordinates.
-        const f32 sx = FloorFast((((ndcX + 1.0f) * 0.5f * (f32)viewport.width) + (f32)viewport.x) * scaleX + 0.5f) - 0.5f;
-        const f32 sy = FloorFast((((1.0f - (ndcY + 1.0f) * 0.5f) * (f32)viewport.height) + (f32)viewport.y) * scaleY + 0.5f) - 0.5f;
+        const f32 sx = FloorFast((((ndcX + 1.0f) * 0.5f * vpW) + vpX) * scaleX + 0.5f) - 0.5f;
+        const f32 sy = FloorFast((((1.0f - (ndcY + 1.0f) * 0.5f) * vpH) + vpY) * scaleY + 0.5f) - 0.5f;
 
         // PerspectiveFovLH (ZunMath.hpp) and the 2D projections already produce ndcZ in [0,1] (D3D convention)
-        f32 depth = ndcZ * (viewport.maxZ - viewport.minZ) + viewport.minZ;
+        f32 depth = ndcZ * zRange + zMin;
         depth = std::clamp(depth, 0.0f, 1.0f);
         const int iz = (int)((1.0f - depth) * 65535.0f); // inverted: the GS test is GEQUAL
 

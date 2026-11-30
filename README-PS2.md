@@ -71,6 +71,9 @@ Controls: standard pad (cross = shoot, circle = bomb, ...).
 All R3 panel values, including heap, pad and texture binds, refresh with the fps counter (twice a second). The
 top-left status line still shows the pad live.
 
+`PS2GS::EmitTriangle` reads the viewport once per triangle: about 22 fewer instructions per textured vertex
+(counted in the compiled code, time not measured). A host test gave identical GS packets for 2 million triangles.
+
 With `TECHDEMO=1` the status line ends in `F<n>`, the frame of the current stage: compare captures at the same `F`.
 
 Known, unchanged: the PS2 build limits the pools to 512 bullets (original 1024) and 160 enemies (original 480) to save
