@@ -90,6 +90,7 @@ static bool g_Ps2DiagOn = true; // demo build: panel on from the start
 static bool g_Ps2DiagOn = false;
 #endif
 static f32 g_Ps2DiagFps = 0.0f;
+static u32 g_Ps2DiagStamp = 0; // bumped at each fps update: tells the panel that its values changed
 static f64 g_Ps2DiagGsMs = 0.0;
 static f64 g_Ps2DiagMs[PS2_T_COUNT]; // average ms per frame for each timer slot (Ps2Timing.hpp)
 u64 g_Ps2TimerTicks[PS2_T_COUNT];
@@ -841,6 +842,7 @@ void Supervisor::DrawFpsCounter(i32 param_1)
                 }
                 g_Ps2GsMsTotal = 0;
                 g_Ps2GsFrames = 0;
+                g_Ps2DiagStamp++;
 #else
                 sprintf(g_FpsCounterBuffer, "%.02ffps", (f64)fps);
 #endif
@@ -955,44 +957,55 @@ LAB_00439350:
         if (g_Ps2DiagOn)
         {
             static char s_Diag[23][100];
-            struct mallinfo mi = mallinfo();
-            const f64 *t = g_Ps2DiagMs;
-            // EE estimate: the frame time (1000 / fps) minus the GS time. An estimate, not a measurement.
-            const f64 frameMs = g_Ps2DiagFps > 0.0f ? 1000.0 / (f64)g_Ps2DiagFps : 0.0;
-            // Parts of the frame that are timed on their own. The rest is what none of the timers cover.
-            const f64 untimed = t[PS2_T_RENDER] - t[PS2_T_AUDIO] - t[PS2_T_SNDQUEUE] - t[PS2_T_ANM_FLUSH] -
-                                t[PS2_T_PRESENT] - t[PS2_T_CALC_CHAIN] - t[PS2_T_DRAW_CHAIN];
-            sprintf(s_Diag[0], "FPS %.0f  GS %.2f  EE~ %.1f ms/frame", (f64)g_Ps2DiagFps, g_Ps2DiagGsMs,
-                    frameMs - g_Ps2DiagGsMs);
-            sprintf(s_Diag[1], "RAM heap used %dK  free %dK", (int)(mi.uordblks / 1024), (int)(mi.fordblks / 1024));
-            sprintf(s_Diag[2], "TEX %dK in %u textures   SFX %dK", (int)(g_Ps2TexBytes / 1024), g_Ps2TexCount,
-                    (int)(g_Ps2AudioBytes / 1024));
-            sprintf(s_Diag[3], "PAD %04X mode %02X reads %u read %.2f ms", g_Ps2PadHeld & 0xffff, g_Ps2PadMode,
-                    g_Ps2PadReads, t[PS2_T_PAD]);
-            sprintf(s_Diag[20], "TEX binds %u  upload %dK per frame", g_Ps2BindsLastFrame,
-                    (int)(g_Ps2UploadLastFrame / 1024));
-            // Keep every line under 60 characters: AsciiManager drops longer strings silently.
-            sprintf(s_Diag[4], "RENDER %.2f aud %.2f snd %.2f anm %.2f GS %.2f", t[PS2_T_RENDER], t[PS2_T_AUDIO],
-                    t[PS2_T_SNDQUEUE], t[PS2_T_ANM_FLUSH], t[PS2_T_PRESENT]);
-            sprintf(s_Diag[5], "CALC %.2f  DRAW %.2f  untimed %.2f", t[PS2_T_CALC_CHAIN], t[PS2_T_DRAW_CHAIN],
-                    untimed);
-            sprintf(s_Diag[6], "CALC callbacks (address, ms/frame):");
-            for (int k = 0; k < 6; k++)
+            // Up to 24 soft-double "%f" conversions plus mallinfo(): formatted only when the values were refreshed
+            // (twice a second), not every frame. The text is still drawn every frame. For an A/B measurement:
+            // TH07_PS2_PANEL_EVERY_FRAME formats every frame, as before.
+            static u32 s_formatted = ~0u;
+#ifdef TH07_PS2_PANEL_EVERY_FRAME
+            s_formatted = ~0u;
+#endif
+            if (s_formatted != g_Ps2DiagStamp)
             {
-                if (g_Ps2DiagCalcTop[k].fn)
-                    sprintf(s_Diag[7 + k], "  %08lX  %.2f", (unsigned long)(uintptr_t)g_Ps2DiagCalcTop[k].fn,
-                            g_Ps2DiagCalcTop[k].ms);
-                else
-                    sprintf(s_Diag[7 + k], "  -");
-            }
-            sprintf(s_Diag[13], "DRAW callbacks (address, ms/frame):");
-            for (int k = 0; k < 6; k++)
-            {
-                if (g_Ps2DiagDrawTop[k].fn)
-                    sprintf(s_Diag[14 + k], "  %08lX  %.2f", (unsigned long)(uintptr_t)g_Ps2DiagDrawTop[k].fn,
-                            g_Ps2DiagDrawTop[k].ms);
-                else
-                    sprintf(s_Diag[14 + k], "  -");
+                s_formatted = g_Ps2DiagStamp;
+                struct mallinfo mi = mallinfo();
+                const f64 *t = g_Ps2DiagMs;
+                // EE estimate: the frame time (1000 / fps) minus the GS time. An estimate, not a measurement.
+                const f64 frameMs = g_Ps2DiagFps > 0.0f ? 1000.0 / (f64)g_Ps2DiagFps : 0.0;
+                // Parts of the frame that are timed on their own. The rest is what none of the timers cover.
+                const f64 untimed = t[PS2_T_RENDER] - t[PS2_T_AUDIO] - t[PS2_T_SNDQUEUE] - t[PS2_T_ANM_FLUSH] -
+                                    t[PS2_T_PRESENT] - t[PS2_T_CALC_CHAIN] - t[PS2_T_DRAW_CHAIN];
+                sprintf(s_Diag[0], "FPS %.0f  GS %.2f  EE~ %.1f ms/frame", (f64)g_Ps2DiagFps, g_Ps2DiagGsMs,
+                        frameMs - g_Ps2DiagGsMs);
+                sprintf(s_Diag[1], "RAM heap used %dK  free %dK", (int)(mi.uordblks / 1024), (int)(mi.fordblks / 1024));
+                sprintf(s_Diag[2], "TEX %dK in %u textures   SFX %dK", (int)(g_Ps2TexBytes / 1024), g_Ps2TexCount,
+                        (int)(g_Ps2AudioBytes / 1024));
+                sprintf(s_Diag[3], "PAD %04X mode %02X reads %u read %.2f ms", g_Ps2PadHeld & 0xffff, g_Ps2PadMode,
+                        g_Ps2PadReads, t[PS2_T_PAD]);
+                sprintf(s_Diag[20], "TEX binds %u  upload %dK per frame", g_Ps2BindsLastFrame,
+                        (int)(g_Ps2UploadLastFrame / 1024));
+                // Keep every line under 60 characters: AsciiManager drops longer strings silently.
+                sprintf(s_Diag[4], "RENDER %.2f aud %.2f snd %.2f anm %.2f GS %.2f", t[PS2_T_RENDER], t[PS2_T_AUDIO],
+                        t[PS2_T_SNDQUEUE], t[PS2_T_ANM_FLUSH], t[PS2_T_PRESENT]);
+                sprintf(s_Diag[5], "CALC %.2f  DRAW %.2f  untimed %.2f", t[PS2_T_CALC_CHAIN], t[PS2_T_DRAW_CHAIN],
+                        untimed);
+                sprintf(s_Diag[6], "CALC callbacks (address, ms/frame):");
+                for (int k = 0; k < 6; k++)
+                {
+                    if (g_Ps2DiagCalcTop[k].fn)
+                        sprintf(s_Diag[7 + k], "  %08lX  %.2f", (unsigned long)(uintptr_t)g_Ps2DiagCalcTop[k].fn,
+                                g_Ps2DiagCalcTop[k].ms);
+                    else
+                        sprintf(s_Diag[7 + k], "  -");
+                }
+                sprintf(s_Diag[13], "DRAW callbacks (address, ms/frame):");
+                for (int k = 0; k < 6; k++)
+                {
+                    if (g_Ps2DiagDrawTop[k].fn)
+                        sprintf(s_Diag[14 + k], "  %08lX  %.2f", (unsigned long)(uintptr_t)g_Ps2DiagDrawTop[k].fn,
+                                g_Ps2DiagDrawTop[k].ms);
+                    else
+                        sprintf(s_Diag[14 + k], "  -");
+                }
             }
             ZunVec3 diagPos;
             diagPos.z = 0.0f;

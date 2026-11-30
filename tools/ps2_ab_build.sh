@@ -40,5 +40,6 @@ build no-bulletcull "$NOCLIP"
 build no-flicker   "$NOFLICKER"
 build no-vbinit    "TH07_PS2_NO_VB_INIT"
 build popup-split  "TH07_PS2_FLUSH_AFTER_BULLETS"
+build panel-every  "TH07_PS2_PANEL_EVERY_FRAME"
 
 make -f Makefile.ps2 clean >/dev/null
