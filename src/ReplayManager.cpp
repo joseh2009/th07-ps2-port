@@ -172,6 +172,20 @@ ZunResult ReplayManager::AddedCallbackRecord(ReplayManager *arg)
         if (prevData)
         {
             prevData->score = g_GameManager.globals->score;
+#if defined(__PS2__) && !defined(TH07_PS2_NO_REPLAY_TRIM)
+            // PS2: the finished stage keeps a 450 KB buffer for 115189 frames; keep only what was recorded.
+            const i32 prev = g_GameManager.currentStage - 2;
+            const size_t used = (u8 *)arg->replayInputsByStage[prev] - (u8 *)prevData;
+            if (arg->replayInputsByStage[prev] && used > 0 && used < sizeof(StageReplayData))
+            {
+                StageReplayData *moved = (StageReplayData *)realloc(prevData, used);
+                if (moved && moved != prevData) // shrinking never moves in newlib, but keep the pointers valid
+                {
+                    arg->replayInputsByStage[prev] = (ReplayDataInput *)((u8 *)moved + used);
+                    arg->data->stageReplayData[prev] = moved;
+                }
+            }
+#endif
         }
     }
     i = g_GameManager.currentStage - 1;
@@ -182,7 +196,12 @@ ZunResult ReplayManager::AddedCallbackRecord(ReplayManager *arg)
     SAFE_FREE(arg->data->stageReplayData[i]);
     SAFE_FREE(arg->data->stageFpsData[i]);
     arg->data->stageReplayData[i] = (StageReplayData *)malloc(sizeof(StageReplayData));
+#if defined(__PS2__) && !defined(TH07_PS2_NO_REPLAY_TRIM)
+    // PS2: fps data is 2 bytes per 30 frames, at most 7680 bytes for 115189 frames; 450 KB was reserved for it.
+    arg->data->stageFpsData[i] = (i8 *)malloc(8192);
+#else
     arg->data->stageFpsData[i] = (i8 *)malloc(sizeof(StageReplayData));
+#endif
 
     replayData = arg->data->stageReplayData[i];
     fpsData = arg->data->stageFpsData[i];
