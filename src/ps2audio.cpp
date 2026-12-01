@@ -1,4 +1,5 @@
 #include "ps2audio.hpp"
+#include "Ps2Timing.hpp"
 
 #include <SDL2/SDL.h>
 #include <audsrv.h>
@@ -17,6 +18,9 @@ void Ps2LogAppend(const char *text); // ps2boot.cpp
 void Ps2SifInitOnce();              // ps2boot.cpp
 
 size_t g_Ps2AudioBytes = 0; // EE RAM held by decoded effects (read by Ps2HeapLog)
+#ifdef TH07_PS2_AUDIO_PROFILE
+u64 g_Ps2AudTicks[PS2_AUD_COUNT];
+#endif
 
 namespace
 {
@@ -58,13 +62,20 @@ float Gain(ma_sound *s, ma_uint64 nowMs)
     return g;
 }
 
+#ifdef TH07_PS2_AUDIO_PROFILE
+ma_result BufRead(ma_data_source *ds, void *out, ma_uint64 frames, ma_uint64 *read); // tells effects from music
+#endif
+
 // Reads up to `frames` frames from the sound as stereo f32 @ kRate. Returns frames produced.
 ma_uint64 ReadSound(ma_sound *s, float *out, ma_uint64 frames)
 {
     const ma_data_source_vtable *vt = ((ma_data_source_base *)s->ds)->vtable;
     static uint8_t raw[kChunk * 8];
     ma_uint64 got = 0;
-    vt->onRead(s->ds, raw, frames, &got);
+    {
+        PS2_AUD_TIME(vt->onRead == BufRead ? PS2_AUD_SFX : PS2_AUD_BGM);
+        vt->onRead(s->ds, raw, frames, &got);
+    }
     for (ma_uint64 i = 0; i < got; i++)
     {
         float l, r;
@@ -492,11 +503,22 @@ void ps2audio_pump()
     // frame cannot stall in the mixer; if the queue is full nothing is mixed at all.
     for (int i = 0; i < 6; i++)
     {
-        int avail = audsrv_available();
+        int avail;
+        {
+            PS2_AUD_TIME(PS2_AUD_ASK);
+            avail = audsrv_available();
+        }
         if (avail < (int)sizeof(out))
             break;
-        MixFrames(out, kChunk);
-        const int wrote = audsrv_play_audio((const char *)out, sizeof(out));
+        {
+            PS2_AUD_TIME(PS2_AUD_MIX);
+            MixFrames(out, kChunk);
+        }
+        int wrote;
+        {
+            PS2_AUD_TIME(PS2_AUD_SEND);
+            wrote = audsrv_play_audio((const char *)out, sizeof(out));
+        }
         if (wrote != (int)sizeof(out))
         {
             static unsigned shortWrites = 0;

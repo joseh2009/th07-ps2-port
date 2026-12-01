@@ -67,6 +67,9 @@ Controls: standard pad (cross = shoot, circle = bomb, ...).
 | `TH07_PS2_BULLET_DRAW_LIMIT=100000` | 256 | Effectively no bullet flicker | Much slower in heavy scenes |
 | `TH07_PS2_FLUSH_AFTER_BULLETS` | off | Time bullet / item vertex work in `BulletManager::OnDraw` instead of `OnDrawPopups` | Measurement only |
 | `TH07_PS2_PANEL_EVERY_FRAME` | off | Format the R3 panel text every frame (old behaviour) | Measurement only. PCSX2: `Supervisor::OnDraw` 0.73 ms with it, 0.13 ms without (one sample each) |
+| `TH07_PS2_NO_QUAD_REUSE` | off | Convert all six vertices of a sprite quad (old behaviour) | Measurement only; identical packets in a host test |
+| `TH07_PS2_NO_AUDIO_FAST` | off | Upsample effects with 64 bit divisions (old behaviour) | Measurement only; identical samples in a host test |
+| `TH07_PS2_AUDIO_PROFILE` | off | Extra panel lines: audio parts and the sprite flush (ms per frame) | Measurement only; adds a few timer reads per frame |
 
 All R3 panel values, including heap, pad and texture binds, refresh with the fps counter (twice a second). The
 top-left status line still shows the pad live.
@@ -74,6 +77,9 @@ top-left status line still shows the pad live.
 `PS2GS::EmitTriangle` reads the viewport once per triangle: about 22 fewer instructions per textured vertex
 (counted in the compiled code). A host test gave identical GS packets for 2 million triangles. No time gain visible on
 PCSX2 (demo, around F1275: draw callbacks plus final sprite flush 15.9 ms before and after).
+
+Profile lines: `ask` (`audsrv_available`), `send` (`audsrv_play_audio`), `bgm` and `sfx` (reading the music and
+the effects, effects include upsampling), `mix` (the rest of the mixer), `anm` (final sprite flush), `GS` (present).
 
 With `TECHDEMO=1`, `F<n>` below the panel (left side of the play area) is the frame of the current stage: compare
 captures at the same `F`.

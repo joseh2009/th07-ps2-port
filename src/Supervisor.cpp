@@ -94,6 +94,9 @@ static u32 g_Ps2DiagStamp = 0; // bumped at each fps update: tells the panel tha
 static f64 g_Ps2DiagGsMs = 0.0;
 static f64 g_Ps2DiagMs[PS2_T_COUNT]; // average ms per frame for each timer slot (Ps2Timing.hpp)
 u64 g_Ps2TimerTicks[PS2_T_COUNT];
+#ifdef TH07_PS2_AUDIO_PROFILE
+static f64 g_Ps2DiagAud[PS2_AUD_COUNT]; // ms per frame
+#endif
 // The most expensive chain callbacks of the last interval, in ms per frame, for the panel.
 struct Ps2DiagTop
 {
@@ -837,6 +840,14 @@ void Supervisor::DrawFpsCounter(i32 param_1)
                         g_Ps2TimerTicks[i] = 0;
                     }
                     const f64 scale = g_Ps2GsFrames ? msPerTick / (f64)g_Ps2GsFrames : 0.0;
+#ifdef TH07_PS2_AUDIO_PROFILE
+                    for (int i = 0; i < PS2_AUD_COUNT; i++)
+                    {
+                        g_Ps2DiagAud[i] =
+                            g_Ps2GsFrames ? (f64)g_Ps2AudTicks[i] * 1000.0 / (f64)kBUSCLK / g_Ps2GsFrames : 0.0;
+                        g_Ps2AudTicks[i] = 0;
+                    }
+#endif
                     Ps2TakeTopCallbacks(g_Ps2CalcStats, scale, g_Ps2DiagCalcTop, 6);
                     Ps2TakeTopCallbacks(g_Ps2DrawStats, scale, g_Ps2DiagDrawTop, 6);
                 }
@@ -946,7 +957,7 @@ LAB_00439350:
             snprintf(frameText, sizeof(frameText), "F%d", g_GameManager.framesThisStage);
             ZunVec3 framePos;
             framePos.x = 40.0f;
-            framePos.y = 320.0f;
+            framePos.y = 362.0f; // below the last panel line (24 + 14 * 23)
             framePos.z = 0.0f;
             g_AsciiManager.AddString(&framePos, frameText);
 #endif
@@ -962,7 +973,12 @@ LAB_00439350:
         }
         if (g_Ps2DiagOn)
         {
-            static char s_Diag[23][100];
+            static char s_Diag[24][100];
+#ifdef TH07_PS2_AUDIO_PROFILE
+            const int diagLines = 24;
+#else
+            const int diagLines = 21;
+#endif
             // Up to 24 soft-double "%f" conversions plus mallinfo(): formatted only when the values were refreshed
             // (twice a second), not every frame. The text is still drawn every frame. For an A/B measurement:
             // TH07_PS2_PANEL_EVERY_FRAME formats every frame, as before.
@@ -1003,6 +1019,14 @@ LAB_00439350:
                     else
                         sprintf(s_Diag[7 + k], "  -");
                 }
+#ifdef TH07_PS2_AUDIO_PROFILE
+                // Short lines: text right of the play area is not redrawn in the demo build and smears
+                const f64 *a = g_Ps2DiagAud;
+                sprintf(s_Diag[21], "AUD ask %.2f send %.2f", a[PS2_AUD_ASK], a[PS2_AUD_SEND]);
+                sprintf(s_Diag[22], "bgm %.2f sfx %.2f mix %.2f", a[PS2_AUD_BGM], a[PS2_AUD_SFX],
+                        a[PS2_AUD_MIX] - a[PS2_AUD_BGM] - a[PS2_AUD_SFX]);
+                sprintf(s_Diag[23], "anm %.2f GS %.2f", t[PS2_T_ANM_FLUSH], t[PS2_T_PRESENT]);
+#endif
                 sprintf(s_Diag[13], "DRAW callbacks (address, ms/frame):");
                 for (int k = 0; k < 6; k++)
                 {
@@ -1015,7 +1039,7 @@ LAB_00439350:
             }
             ZunVec3 diagPos;
             diagPos.z = 0.0f;
-            for (int i = 0; i < 21; i++)
+            for (int i = 0; i < diagLines; i++)
             {
                 diagPos.x = 8.0f;
                 diagPos.y = 24.0f + 14.0f * i;

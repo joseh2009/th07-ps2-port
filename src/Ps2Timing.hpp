@@ -40,6 +40,32 @@ struct Ps2ScopeTimer
 
 #define PS2_TIME(slot) Ps2ScopeTimer ps2ScopeTimer_(slot)
 
+// TH07_PS2_AUDIO_PROFILE (measurement builds): the parts of ps2audio_pump, in bus clock ticks. The SDL counter used
+// above counts whole milliseconds, too coarse for the parts of one audio chunk.
+#ifdef TH07_PS2_AUDIO_PROFILE
+#include <timer.h>
+enum Ps2AudPart
+{
+    PS2_AUD_ASK,  // audsrv_available (RPC to the IOP)
+    PS2_AUD_SEND, // audsrv_play_audio (copy to the IOP)
+    PS2_AUD_BGM,  // reading the streamed music
+    PS2_AUD_SFX,  // reading and upsampling the effects
+    PS2_AUD_MIX,  // MixFrames as a whole (includes the two reads)
+    PS2_AUD_COUNT
+};
+extern u64 g_Ps2AudTicks[PS2_AUD_COUNT];
+struct Ps2AudTimer
+{
+    Ps2AudPart part;
+    u64 start;
+    explicit Ps2AudTimer(Ps2AudPart p) : part(p), start(GetTimerSystemTime()) {}
+    ~Ps2AudTimer() { g_Ps2AudTicks[part] += GetTimerSystemTime() - start; }
+};
+#define PS2_AUD_TIME(part) Ps2AudTimer ps2AudTimer_(part)
+#else
+#define PS2_AUD_TIME(part)
+#endif
+
 // Per-callback table for the chains: which callback function took how much time, summed since the last refresh.
 #define PS2_CB_SLOTS 48
 struct Ps2CbStat
@@ -84,6 +110,7 @@ struct Ps2CbTableScope
 #define CHAIN_CALL(cb, arg) Ps2TimedChainCall((Ps2ChainFn)(cb), (arg), g_Ps2ActiveCbTable)
 #else
 #define PS2_TIME(slot)
+#define PS2_AUD_TIME(part)
 #define PS2_CB_TABLE_SCOPE(t)
 #define CHAIN_CALL(cb, arg) (cb)(arg)
 #endif
