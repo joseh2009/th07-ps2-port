@@ -954,7 +954,7 @@ LAB_00439350:
             // and below the panel: at the end of the status line it was off screen, and the demo build does not redraw
             // the border outside the play area, where a changing number would smear.
             char frameText[16];
-            snprintf(frameText, sizeof(frameText), "F%d", g_GameManager.framesThisStage);
+            snprintf(frameText, sizeof(frameText), "F%d", (int)g_GameManager.framesThisStage);
             ZunVec3 framePos;
             framePos.x = 40.0f;
             framePos.y = 362.0f; // below the last panel line (24 + 14 * 23)
