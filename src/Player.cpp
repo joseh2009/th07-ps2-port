@@ -941,6 +941,9 @@ i32 Player::CalcKillboxCollision(ZunVec3 *center, ZunVec3 *size)
         return PLAYER_COLLISION_NONE;
     }
 
+#ifdef TH07_PS2_TEST_NO_DAMAGE
+    return PLAYER_COLLISION_NONE; // test builds only: bullets, enemies and lasers pass through the player
+#endif
     g_ReplayManager->replayEventFlags = g_ReplayManager->replayEventFlags | 2;
     if (this->playerState == PLAYER_STATE_BORDER)
     {
@@ -1064,6 +1067,9 @@ i32 Player::CalcLaserHitbox(ZunVec3 *center, ZunVec3 *size, ZunVec3 *origin, f32
     return PLAYER_COLLISION_BOMB;
 
 LASER_COLLISION:
+#ifdef TH07_PS2_TEST_NO_DAMAGE
+    return PLAYER_COLLISION_NONE; // test builds only: bullets, enemies and lasers pass through the player
+#endif
     g_ReplayManager->replayEventFlags = g_ReplayManager->replayEventFlags | 2;
     if (this->playerState == PLAYER_STATE_BORDER)
     {
