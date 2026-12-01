@@ -66,13 +66,14 @@ Controls: standard pad (cross = shoot, circle = bomb, ...).
 | `TH07_PS2_BULLET_CULL_MARGIN=100000.0f` | 64.0f | Effectively no bullet cull | More EE work |
 | `TH07_PS2_BULLET_DRAW_LIMIT=100000` | 256 | Effectively no bullet flicker | Much slower in heavy scenes |
 | `TH07_PS2_FLUSH_AFTER_BULLETS` | off | Time bullet / item vertex work in `BulletManager::OnDraw` instead of `OnDrawPopups` | Measurement only |
-| `TH07_PS2_PANEL_EVERY_FRAME` | off | Format the R3 panel text every frame (old behaviour) | Measurement only; gain not measured on console |
+| `TH07_PS2_PANEL_EVERY_FRAME` | off | Format the R3 panel text every frame (old behaviour) | Measurement only. PCSX2: `Supervisor::OnDraw` 0.73 ms with it, 0.13 ms without (one sample each) |
 
 All R3 panel values, including heap, pad and texture binds, refresh with the fps counter (twice a second). The
 top-left status line still shows the pad live.
 
 `PS2GS::EmitTriangle` reads the viewport once per triangle: about 22 fewer instructions per textured vertex
-(counted in the compiled code, time not measured). A host test gave identical GS packets for 2 million triangles.
+(counted in the compiled code). A host test gave identical GS packets for 2 million triangles. No time gain visible on
+PCSX2 (demo, around F1275: draw callbacks plus final sprite flush 15.9 ms before and after).
 
 With `TECHDEMO=1`, `F<n>` below the panel (left side of the play area) is the frame of the current stage: compare
 captures at the same `F`.
