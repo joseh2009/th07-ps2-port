@@ -2,6 +2,8 @@
 #include <cstdio>
 #include <cstring>
 #include <debug.h>
+#include <exception>
+#include <kernel.h>
 #include <malloc.h>
 #include <sifrpc.h>
 #include <unistd.h>
@@ -54,10 +56,15 @@ void Ps2LogAppend(const char *text)
     s_LogTail[s_LogLen] = 0;
 }
 
+static const char *s_CrashReason = nullptr; // set by the exit trap below
+
 void Ps2ShowExitScreen(int result)
 {
     init_scr();
-    scr_printf("\n  Touhou 7 PS2 - the game exited (result %d)\n", result);
+    if (s_CrashReason) // first lines: the bottom of this screen can be cut off
+        scr_printf("\n  Touhou 7 PS2 - CRASH: %s\n", s_CrashReason);
+    else
+        scr_printf("\n  Touhou 7 PS2 - the game exited (result %d)\n", result);
     struct mallinfo mi = mallinfo();
     scr_printf("  Heap: %d KB in use, %d KB free inside heap\n", (int)(mi.uordblks / 1024), (int)(mi.fordblks / 1024));
     scr_printf("  Last messages (Japanese text is not shown):\n\n");
@@ -91,8 +98,89 @@ void Ps2ShowExitScreen(int result)
         scr_printf("  %s\n", lines[i % 40]);
     scr_printf("\n  Halted. Close the emulator window.\n");
     for (;;)
-        sleep(1);
+        if (!s_CrashReason) // after a crash stay busy, so lower priority threads cannot draw over the message
+            sleep(1);
 }
+
+#ifndef TH07_PS2_NO_EXIT_TRAP
+// abort(), exit() or an uncaught C++ exception (std::bad_alloc when memory runs out) used to drop straight to the PS2
+// browser without saying why. These traps (see -Wl,--wrap in Makefile.ps2) show the reason and the log instead.
+static unsigned s_NewSize = 0; // last failed operator new
+static void *s_NewCaller = nullptr;
+
+static void Ps2Crash(const char *what, void *caller)
+{
+    static char reason[200];
+    if (!s_CrashReason)
+    {
+        ChangeThreadPriority(GetThreadId(), 1);
+        snprintf(reason, sizeof(reason), "%s at %p\n  last failed new: %u bytes at %p", what, caller, s_NewSize,
+                 s_NewCaller);
+        s_CrashReason = reason;
+        Ps2ShowExitScreen(-1);
+    }
+    for (;;)
+    {
+    }
+}
+
+extern "C" void __wrap_abort()
+{
+    Ps2Crash("abort()", __builtin_return_address(0));
+    __builtin_unreachable();
+}
+
+extern "C" void __wrap_exit(int)
+{
+    Ps2Crash("exit()", __builtin_return_address(0));
+    __builtin_unreachable();
+}
+
+extern "C" void __wrap__exit(int)
+{
+    Ps2Crash("_exit()", __builtin_return_address(0));
+    __builtin_unreachable();
+}
+
+extern "C" void *__real__Znwj(size_t size);
+
+extern "C" void *__wrap__Znwj(size_t size)
+{
+    try
+    {
+        return __real__Znwj(size);
+    }
+    catch (...)
+    {
+        s_NewSize = (unsigned)size;
+        s_NewCaller = __builtin_return_address(0);
+        throw;
+    }
+}
+
+static void Ps2Terminate()
+{
+    static char what[100] = "std::terminate";
+    if (std::current_exception())
+    {
+        try
+        {
+            throw;
+        }
+        catch (const std::exception &e)
+        {
+            snprintf(what, sizeof(what), "uncaught %s", e.what());
+        }
+        catch (...)
+        {
+            snprintf(what, sizeof(what), "uncaught exception");
+        }
+    }
+    Ps2Crash(what, __builtin_return_address(0));
+}
+
+static const auto s_PreviousTerminate = std::set_terminate(Ps2Terminate);
+#endif
 
 static bool CanOpen(const char *prefix, const char *name, long *size)
 {
