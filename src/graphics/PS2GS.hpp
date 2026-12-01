@@ -133,7 +133,8 @@ class PS2GS : public ZunGraphics
     void PushRegister(u64 data, u64 address);
     void FlushBatch(bool textured);
     void FlushPending(); // submit the deferred texture/flat batches before any state or memory change
-    void EmitTriangle(const ClipVert &a, const ClipVert &b, const ClipVert &c, bool textured);
+    // d != nullptr: a sprite quad, emits (a,b,c) and then (b,c,d)
+    void EmitTriangle(const ClipVert &a, const ClipVert &b, const ClipVert &c, bool textured, const ClipVert *d = nullptr);
     void ClipAndEmit(const ClipVert &a, const ClipVert &b, const ClipVert &c, bool textured);
     void SetPosition(ClipVert &o, const InVert &in, bool screenSpace) const;
     void SetAttributes(ClipVert &o, const InVert &in, bool textured, bool screenSpace) const;

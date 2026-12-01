@@ -876,9 +876,9 @@ void PS2GS::SetAttributes(ClipVert &o, const InVert &in, bool textured, bool scr
     }
 }
 
-void PS2GS::EmitTriangle(const ClipVert &a, const ClipVert &b, const ClipVert &c, bool textured)
+void PS2GS::EmitTriangle(const ClipVert &a, const ClipVert &b, const ClipVert &c, bool textured, const ClipVert *d)
 {
-    const ClipVert *tri[3] = {&a, &b, &c};
+    const ClipVert *tri[4] = {&a, &b, &c, d};
     // Texel size for the UV form: padded texture size * 16 (the UV register holds 4 fraction bits)
     const bool uvForm = textured && batchUV;
     const f32 uvScaleU = uvForm ? (f32)boundTexture->gs.Width * 16.0f : 0.0f;
@@ -889,8 +889,33 @@ void PS2GS::EmitTriangle(const ClipVert &a, const ClipVert &b, const ClipVert &c
     const f32 vpW = (f32)viewport.width, vpH = (f32)viewport.height;
     const f32 zMin = viewport.minZ, zRange = viewport.maxZ - viewport.minZ;
 
-    for (int i = 0; i < 3; i++)
+    const auto flushIfFull = [&] {
+        const size_t pending = !textured ? flatBatch.size() : (batchUV ? uvBatch.size() : texBatch.size());
+        if (pending >= (size_t)kMaxBatchVerts)
+            FlushBatch(textured);
+    };
+    // The second triangle of a quad starts with the second and third vertex of the first one: append copies of their
+    // finished packets. The copies are taken before the flush check, which may empty the batch.
+    const auto repeatLastTwo = [&](auto &batch) {
+        const auto second = batch[batch.size() - 2];
+        const auto third = batch.back();
+        flushIfFull();
+        batch.push_back(second);
+        batch.push_back(third);
+    };
+
+    const int vertices = d ? 4 : 3;
+    for (int i = 0; i < vertices; i++)
     {
+        if (i == 3)
+        {
+            if (uvForm)
+                repeatLastTwo(uvBatch);
+            else if (textured)
+                repeatLastTwo(texBatch);
+            else
+                repeatLastTwo(flatBatch);
+        }
         const ClipVert &v = *tri[i];
         // Screen-space vertices have w == 1 (SetPosition, and clipping keeps it at 1), so the divide is skipped.
         const f32 invW = drawScreen ? 1.0f : 1.0f / v.w;
@@ -943,9 +968,7 @@ void PS2GS::EmitTriangle(const ClipVert &a, const ClipVert &b, const ClipVert &c
         }
     }
 
-    const size_t pending = !textured ? flatBatch.size() : (batchUV ? uvBatch.size() : texBatch.size());
-    if (pending >= (size_t)kMaxBatchVerts)
-        FlushBatch(textured);
+    flushIfFull();
 }
 
 void PS2GS::ClipAndEmit(const ClipVert &a, const ClipVert &b, const ClipVert &c, bool textured)
@@ -1047,6 +1070,7 @@ void PS2GS::FlushBatch(bool textured)
 
 void PS2GS::DrawVertices(PrimitiveType type, const InVert *verts, i32 count, bool hasTex, bool screenSpace)
 {
+    constexpr u8 kQuadMark = 2; // in vertNeeded: this vertex starts the repeated half of a sprite quad
     if (count < 3)
         return;
 
@@ -1075,6 +1099,19 @@ void PS2GS::DrawVertices(PrimitiveType type, const InVert *verts, i32 count, boo
     batchTex = textured ? boundTexture : nullptr;
     batchUV = uvForm;
     drawScreen = screenSpace;
+
+#ifndef TH07_PS2_NO_QUAD_REUSE
+    // Equal bytes mean equal input to SetPosition and SetAttributes (InVert has no padding)
+    const auto sameBytes = [](const InVert &p, const InVert &q) {
+        static_assert(sizeof(InVert) == 6 * sizeof(u32), "InVert must stay free of padding");
+        u32 x[6], y[6], diff = 0;
+        std::memcpy(x, &p, sizeof(x));
+        std::memcpy(y, &q, sizeof(y));
+        for (int k = 0; k < 6; k++)
+            diff |= x[k] ^ y[k];
+        return diff == 0;
+    };
+#endif
 
     // Pass 1: clip-space position and outcode of every vertex. One matrix product each; no colour or UV work yet.
     clipVerts.resize(count);
@@ -1111,12 +1148,27 @@ void PS2GS::DrawVertices(PrimitiveType type, const InVert *verts, i32 count, boo
     else
     {
         for (i32 i = 0; i + 2 < count; i += 3)
+        {
+#ifndef TH07_PS2_NO_QUAD_REUSE
+            // Sprite quads arrive as 0,1,2 and 1,2,3 (AnmManager::PushSprite). When the repeated vertices are byte for
+            // byte equal and nothing needs clipping, only vertices 0,1,2,5 are built (pass 4 reuses 1 and 2).
+            if (i % 6 == 0 && i + 5 < count &&
+                (vertCode[i] | vertCode[i + 1] | vertCode[i + 2] | vertCode[i + 5]) == 0 &&
+                sameBytes(verts[i + 3], verts[i + 1]) && sameBytes(verts[i + 4], verts[i + 2]))
+            {
+                vertNeeded[i] = vertNeeded[i + 1] = vertNeeded[i + 2] = vertNeeded[i + 5] = 1;
+                vertNeeded[i + 3] = kQuadMark;
+                i += 3;
+                continue;
+            }
+#endif
             mark(i, i + 1, i + 2);
+        }
     }
 
     // Pass 3: colour and UV, only for the vertices that will be used.
     for (i32 i = 0; i < count; i++)
-        if (vertNeeded[i])
+        if (vertNeeded[i] == 1)
             SetAttributes(clipVerts[i], verts[i], textured, screenSpace);
 
     // Pass 4: clip and emit, with the outcodes from pass 1.
@@ -1133,7 +1185,15 @@ void PS2GS::DrawVertices(PrimitiveType type, const InVert *verts, i32 count, boo
     else
     {
         for (i32 i = 0; i + 2 < count; i += 3)
+        {
+            if (i + 3 < count && vertNeeded[i + 3] == kQuadMark)
+            {
+                EmitTriangle(clipVerts[i], clipVerts[i + 1], clipVerts[i + 2], textured, &clipVerts[i + 5]);
+                i += 3;
+                continue;
+            }
             ClipEmit(clipVerts[i], clipVerts[i + 1], clipVerts[i + 2], vertCode[i], vertCode[i + 1], vertCode[i + 2], textured);
+        }
     }
 }
 
