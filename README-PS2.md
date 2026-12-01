@@ -72,6 +72,7 @@ Controls: standard pad (cross = shoot, circle = bomb, ...).
 | `TH07_PS2_NO_ANM_TRIM` | off | Keep the pixels embedded in ANM files in RAM after upload (old behaviour) | Brings back the higher memory use (Stage 4 ran out of memory). The trim relies on newlib `realloc` shrinking in place and stops with a message otherwise; host test only |
 | `TH07_PS2_TEST_NO_DAMAGE` | off | **Test only, changes gameplay:** the player is never hit | Replays desync; scores saved by this build are not legitimate (back up `score.dat`) |
 | `TH07_PS2_NO_EXIT_TRAP` | off | Old behaviour: `abort()` / `exit()` return to the PS2 browser | By default a `CRASH:` screen with the reason and the log is shown instead; not exercised on PCSX2 or console |
+| `TH07_PS2_NO_BLACK_CAPTURE` | off | Screen captures allocate the full frame copy (old behaviour) | Brings back the 672 KB `new` that crashed at the start of Stage 4. The new path paints the same black (SDL check on the host) |
 | `TH07_PS2_AUDIO_PROFILE` | off | Extra panel lines: audio parts and the sprite flush (ms per frame) | Measurement only; adds a few timer reads per frame |
 
 All R3 panel values, including heap, pad and texture binds, refresh with the fps counter (twice a second). The

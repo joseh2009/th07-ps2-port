@@ -711,6 +711,20 @@ void PS2GS::ConvertAndStore(Tex *tex, i32 x, i32 y, i32 w, i32 h, PixelFormat fm
     }
 }
 
+void PS2GS::FillBlack(Tex *tex, i32 x, i32 y, i32 w, i32 h)
+{
+    const bool ct16 = (tex->gs.PSM == GS_PSM_CT16);
+    g_Ps2UploadThisFrame += (u32)w * (u32)h * (ct16 ? 2u : 4u);
+    for (i32 row = 0; row < h; row++)
+    {
+        const size_t at = (size_t)(y + row) * tex->gs.Width + x;
+        if (ct16)
+            std::fill_n((u16 *)tex->gs.Mem + at, w, (u16)0x8000u); // opaque, as in ConvertAndStore
+        else
+            std::fill_n(tex->gs.Mem + at, w, PackGS(0, 0, 0, 255));
+    }
+}
+
 void PS2GS::SetTextureImage(u32 width, u32 height, PixelFormat fmt, PixelDataType type, const void *data)
 {
     FlushPending();
@@ -763,10 +777,13 @@ void PS2GS::SetTextureSubImage(i32 xoffset, i32 yoffset, i32 width, i32 height, 
     FlushPending();
     PS2_WAIT_FOR_GS();
     Tex *tex = boundTexture;
-    if (tex == nullptr || !tex->alive || data == nullptr)
+    if (tex == nullptr || !tex->alive)
         return;
 
-    ConvertAndStore(tex, xoffset, yoffset, width, height, PIXEL_RGBA, PIXEL_UNSIGNED_BYTE, data);
+    if (data)
+        ConvertAndStore(tex, xoffset, yoffset, width, height, PIXEL_RGBA, PIXEL_UNSIGNED_BYTE, data);
+    else
+        FillBlack(tex, xoffset, yoffset, width, height); // used by the PS2 screen capture
 
     SyncDCache(tex->gs.Mem, (u8 *)tex->gs.Mem + gsKit_texture_size_ee(tex->gs.Width, tex->gs.Height, tex->gs.PSM));
     gsKit_TexManager_invalidate(gs, &tex->gs);

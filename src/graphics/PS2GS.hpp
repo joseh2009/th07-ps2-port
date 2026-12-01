@@ -141,5 +141,6 @@ class PS2GS : public ZunGraphics
     void ClipEmit(const ClipVert &a, const ClipVert &b, const ClipVert &c, u32 oa, u32 ob, u32 oc, bool textured);
     void DrawVertices(PrimitiveType type, const InVert *verts, i32 count, bool hasTex, bool screenSpace);
     void ConvertAndStore(Tex *tex, i32 x, i32 y, i32 w, i32 h, PixelFormat fmt, PixelDataType type, const void *data);
+    void FillBlack(Tex *tex, i32 x, i32 y, i32 w, i32 h);
     void ReleaseTextureMemory(Tex *tex);
 };

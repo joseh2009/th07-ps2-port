@@ -2586,6 +2586,15 @@ void AnmManager::TakeScreenshot(i32 textureId, i32 srcLeft, i32 srcTop, i32 srcW
 
     Flush();
 
+#if defined(__PS2__) && !defined(TH07_PS2_NO_BLACK_CAPTURE)
+    // PS2GS::ReadPixels only returns opaque black (no GS read back), so every capture ends up black. Paint that straight
+    // into the texture: the 672 KB temporary copy threw std::bad_alloc at the start of Stage 4.
+    g_Supervisor.gfxDevice->BindTexture(this->textures[textureId]);
+    ++this->textureWriteGen;
+    g_Supervisor.gfxDevice->SetTextureSubImage(dstLeft, dstTop, dstWidth, dstHeight, nullptr);
+    return;
+#endif
+
     u32 *pixelData = new u32[srcWidth * srcHeight];
     g_Supervisor.gfxDevice->ReadPixels(srcLeft, srcTop, srcWidth, srcHeight, pixelData);
 
