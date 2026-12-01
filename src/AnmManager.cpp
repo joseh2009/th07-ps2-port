@@ -469,6 +469,56 @@ ZunResult AnmManager::CreateEmptyTexture(i32 textureIdx, u32 width, u32 height)
     return ZUN_SUCCESS;
 }
 
+#if defined(__PS2__) && !defined(TH07_PS2_NO_ANM_TRIM)
+// PS2: after upload the pixels embedded in an ANM entry are a second copy that nothing reads again. Returns their
+// size when they are provably the tail of the entry (everything the game keeps pointing at ends before them), else 0.
+static u32 Ps2AnmPixelTail(const AnmRawEntry *e, u32 entrySize)
+{
+    const u32 tex = (u32)e->textureOffset;
+    if (!e->hasData || entrySize < sizeof(AnmRawEntry) + sizeof(ZunImageInfoEmbedded) || tex < sizeof(AnmRawEntry) ||
+        tex > entrySize - sizeof(ZunImageInfoEmbedded) || (u32)e->nameOffset >= tex || (u32)e->mipmapNameOffset >= tex)
+        return 0;
+    const ZunImageInfoEmbedded *img = (const ZunImageInfoEmbedded *)((const u8 *)e + tex);
+    if (img->format < 1 || img->format > 5 || img->width <= 0 || img->height <= 0)
+        return 0;
+    const u64 end = tex + sizeof(ZunImageInfoEmbedded) +
+                    (u64)img->width * img->height * g_TextureBytesPerPixel[img->format];
+    if (end > entrySize || entrySize - end >= 16) // something may follow the pixels: keep the whole entry
+        return 0;
+    if ((u32)e->numSprites > tex / 4 || (u32)e->numScripts > tex / 8 ||
+        sizeof(AnmRawEntry) + 4ull * e->numSprites + 8ull * e->numScripts > tex)
+        return 0;
+    const i32 *off = e->dataOffsets;
+    for (i32 i = 0; i < e->numSprites; i++, off++)
+        if ((u32)*off + (u64)sizeof(AnmRawSprite) > tex)
+            return 0;
+    for (i32 i = 0; i < e->numScripts; i++, off += 2)
+        if ((u32)off[1] >= tex)
+            return 0;
+    return entrySize - tex;
+}
+
+// Cuts the pixel tail of the entry at base+offset and slides the not yet loaded entries down over it. The cut is a
+// multiple of 16, so they keep their alignment. Returns the new file size.
+static u32 Ps2AnmDropPixels(u8 *base, u32 offset, u32 fileSize)
+{
+    AnmRawEntry *e = (AnmRawEntry *)(base + offset);
+    const u32 next = (u32)e->nextOffset;
+    if (offset >= fileSize || next > fileSize - offset)
+        return fileSize;
+    const u32 size = next ? next : fileSize - offset;
+    const u32 cut = Ps2AnmPixelTail(e, size) & ~15u;
+    if (cut == 0)
+        return fileSize;
+    if (next)
+    {
+        memmove(base + offset + size - cut, base + offset + size, fileSize - offset - size);
+        e->nextOffset = (i32)(size - cut);
+    }
+    return fileSize - cut;
+}
+#endif
+
 i32 AnmManager::LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset)
 {
     i32 res;
@@ -477,6 +527,11 @@ i32 AnmManager::LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset)
 
     entry = (AnmRawEntry *)FileSystem::OpenFile(path, 0);
     ownsMemory = 1;
+#if defined(__PS2__) && !defined(TH07_PS2_NO_ANM_TRIM)
+    u8 *const base = (u8 *)entry;
+    const u32 loadedSize = (u32)g_LastFileSize; // read now: LoadAnm may open other files
+    u32 fileSize = loadedSize;
+#endif
     i32 startIdx = anmIdx;
     if (!entry)
     {
@@ -492,8 +547,24 @@ i32 AnmManager::LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset)
             return res;
         }
         anmIdx++;
+#if defined(__PS2__) && !defined(TH07_PS2_NO_ANM_TRIM)
+        fileSize = Ps2AnmDropPixels(base, (u32)((u8 *)entry - base), fileSize);
+#endif
         if (entry->nextOffset == 0)
         {
+#if defined(__PS2__) && !defined(TH07_PS2_NO_ANM_TRIM)
+            // Sprites and scripts already point into this block, so it must shrink in place. newlib's allocator
+            // (dlmalloc) always does; if a toolchain ever moves it, stop with a message instead of using bad pointers.
+            if (fileSize < loadedSize)
+            {
+                if (realloc(base, fileSize) != base)
+                {
+                    g_GameErrorContext.Fatal("error : realloc moved %s (build with TH07_PS2_NO_ANM_TRIM)\n", path);
+                    return ZUN_ERROR;
+                }
+                Supervisor::DebugPrint("anm trim %s: freed %u KB\n", path, (loadedSize - fileSize) / 1024);
+            }
+#endif
             this->anmFiles[startIdx].childCount = anmIdx - startIdx;
             return ZUN_SUCCESS;
         }

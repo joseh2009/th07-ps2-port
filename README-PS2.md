@@ -69,6 +69,7 @@ Controls: standard pad (cross = shoot, circle = bomb, ...).
 | `TH07_PS2_PANEL_EVERY_FRAME` | off | Format the R3 panel text every frame (old behaviour) | Measurement only. PCSX2: `Supervisor::OnDraw` 0.73 ms with it, 0.13 ms without (one sample each) |
 | `TH07_PS2_NO_QUAD_REUSE` | off | Convert all six vertices of a sprite quad (old behaviour) | Measurement only; identical packets in a host test |
 | `TH07_PS2_NO_AUDIO_FAST` | off | Upsample effects with 64 bit divisions (old behaviour) | Measurement only; identical samples in a host test |
+| `TH07_PS2_NO_ANM_TRIM` | off | Keep the pixels embedded in ANM files in RAM after upload (old behaviour) | Brings back the higher memory use (Stage 4 ran out of memory). The trim relies on newlib `realloc` shrinking in place and stops with a message otherwise; host test only |
 | `TH07_PS2_AUDIO_PROFILE` | off | Extra panel lines: audio parts and the sprite flush (ms per frame) | Measurement only; adds a few timer reads per frame |
 
 All R3 panel values, including heap, pad and texture binds, refresh with the fps counter (twice a second). The
