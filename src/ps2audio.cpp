@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 
 void Ps2LogAppend(const char *text); // ps2boot.cpp
@@ -144,16 +145,29 @@ ma_result BufRead(ma_data_source *ds, void *out, ma_uint64 frames, ma_uint64 *re
         const int16_t *src = (const int16_t *)b->pData; // rateDiv > 1 is only produced for s16 data
         const ma_uint64 stored = b->frames / div;
         int16_t *dst = (int16_t *)out;
-        for (ma_uint64 i = 0; i < n; i++)
-        {
-            const ma_uint64 pos = b->cursor + i;
-            const ma_uint64 i0 = pos / div;
-            const ma_uint64 i1 = std::min(i0 + 1, stored - 1);
-            const int t = (int)(pos % div);
-            for (uint32_t c = 0; c < ch; c++)
-                dst[i * ch + c] =
-                    (int16_t)((src[i0 * ch + c] * (int)(div - t) + src[i1 * ch + c] * t) / (int)div);
-        }
+        const ma_uint64 cursor = b->cursor; // the int16 writes may alias b->cursor, so read it once
+        const auto upsample = [&](auto d) {
+            for (ma_uint64 i = 0; i < n; i++)
+            {
+                const ma_uint64 pos = cursor + i;
+                const ma_uint64 i0 = pos / d;
+                const ma_uint64 i1 = std::min(i0 + 1, stored - 1);
+                const int t = (int)(pos % d);
+                for (uint32_t c = 0; c < ch; c++)
+                    dst[i * ch + c] =
+                        (int16_t)((src[i0 * ch + c] * ((int)d - t) + src[i1 * ch + c] * t) / (int)d);
+            }
+        };
+#ifndef TH07_PS2_NO_AUDIO_FAST
+        // A constant divisor (ma_decode_memory only produces 2 and 4) becomes shifts. With a variable one every
+        // output sample cost two software 64 bit divisions (the EE has none) and one hardware division.
+        if (div == 4)
+            upsample(std::integral_constant<uint32_t, 4>{});
+        else if (div == 2)
+            upsample(std::integral_constant<uint32_t, 2>{});
+        else
+#endif
+            upsample(div);
     }
     b->cursor += n;
     *read = n;
