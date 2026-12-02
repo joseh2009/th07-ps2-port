@@ -2485,9 +2485,9 @@ void AnmManager::ReleaseSurface(i32 surfaceIdx)
 // A full-screen JPG (640x480 -> 1024x512 texture, 2 MB; the credits 640x627 -> 1024x1024, 4 MB) does not fit in the
 // ~2.3 MB of GS VRAM left after the frame buffers, so the GS read garbage (grey noise). It is drawn in bands of 64
 // rows of the source image, each a small texture: same pixels, same positions. Confirmed on console (ending, result).
-// The bands are kept between frames, so a still image is converted and uploaded once, not 8 times per frame (that cost
-// 33 ms per frame on the music screen). They are freed when the surface is released or loaded again.
-// TH07_PS2_NO_BAND_CACHE makes every band a one-frame texture again (the first version of this change).
+// Option TH07_PS2_BAND_CACHE keeps the bands between frames (a still image would be converted once, not 8 times a
+// frame: 33 ms on the music screen). It made the whole screen flicker on console: the 8 bands (2 MB) stay in GS VRAM
+// together with the menu textures (hypothesis: VRAM is exceeded, the gsKit source is not available here). So it is off.
 // shortcut: assumes the surface rows are contiguous (pitch == w * 4, true for SDL RGBA32) and a 1:1 vertical scale;
 // rows above the image (negative scroll) are skipped, not wrapped.
 namespace
@@ -2518,7 +2518,7 @@ static void Ps2ClearSurfaceBands()
 
 static GfxTextureHandle Ps2BandTexture(SDL_Surface *surf, i32 bandTop, i32 rows)
 {
-#ifndef TH07_PS2_NO_BAND_CACHE
+#ifdef TH07_PS2_BAND_CACHE
     for (i32 i = 0; i < g_BandCount; i++)
     {
         if (g_Bands[i].surf == surf && g_Bands[i].pixels == surf->pixels && g_Bands[i].top == bandTop)
@@ -2536,7 +2536,7 @@ static GfxTextureHandle Ps2BandTexture(SDL_Surface *surf, i32 bandTop, i32 rows)
     ++g_AnmManager->textureWriteGen;
     g_Supervisor.gfxDevice->SetTextureImage(surf->w, rows, PIXEL_RGBA, PIXEL_UNSIGNED_BYTE,
                                             (u8 *)surf->pixels + (size_t)bandTop * surf->pitch);
-#ifndef TH07_PS2_NO_BAND_CACHE
+#ifdef TH07_PS2_BAND_CACHE
     g_Bands[g_BandCount++] = {surf, surf->pixels, bandTop, tex};
 #endif
     return tex;
@@ -2575,11 +2575,11 @@ static void Ps2DrawSurfaceBands(SDL_Surface *surf, f32 x, f32 y, f32 drawW, f32 
         vertices[0].diffuse.color = vertices[1].diffuse.color = vertices[2].diffuse.color =
             vertices[3].diffuse.color = 0xFFFFFFFF;
         g_Supervisor.gfxDevice->DrawPrimitiveUP(PRIM_TRIANGLE_STRIP, 2, vertices, sizeof(VertexTex1DiffuseXyzrhw));
-#ifdef TH07_PS2_NO_BAND_CACHE
+#ifndef TH07_PS2_BAND_CACHE
         g_Supervisor.gfxDevice->DeleteTexture(tex);
 #endif
     }
-#ifndef TH07_PS2_NO_BAND_CACHE
+#ifdef TH07_PS2_BAND_CACHE
     // The bands stay bound to the GS: make the sprite code bind its own texture again (it skips a bind when it thinks
     // that texture is still current).
     g_Supervisor.gfxDevice->BindTexture({0});
