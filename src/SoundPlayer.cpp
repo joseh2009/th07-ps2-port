@@ -310,7 +310,11 @@ struct BgmStepTimer
     const char *name;
     u64 start;
     explicit BgmStepTimer(const char *n) : name(n), start(SDL_GetTicks64()) {}
-    ~BgmStepTimer() { printf("bgm %s: %u ms\n", name, (unsigned)(SDL_GetTicks64() - start)); }
+    ~BgmStepTimer()
+    {
+        printf("bgm %s: %u ms\n", name, (unsigned)(SDL_GetTicks64() - start));
+        fflush(stdout); // the lines were not seen in the console log: do not leave them in a stdio buffer
+    }
 };
 #define BGM_CAT2(a, b) a##b
 #define BGM_CAT(a, b) BGM_CAT2(a, b)
