@@ -150,7 +150,7 @@ static void Ps2DevMenu()
     static u32 s_prev = 0xffffffff;
     static int s_cursor = 0;
     static int s_stageSel = 0; // 0..7 -> STAGE1..STAGE6, EXTRASTAGE, PHANTASMSTAGE
-    enum { kStage, kGoStage, kGoEnding, kGod, kLives, kBombs, kPower, kClose, kCount };
+    enum { kStage, kGoStage, kGoEnding, kGod, kSkip, kLives, kBombs, kPower, kClose, kCount };
     const u32 h = g_Ps2PadHeld;
     if ((h & 0x30000) != 0) // no pad data this frame: do not count it as a release/press
         return;
@@ -173,6 +173,8 @@ static void Ps2DevMenu()
         s_stageSel = (s_stageSel + 8 + dir) % 8;
     if (s_cursor == kGod && (dir != 0 || act))
         g_Ps2DevGod = !g_Ps2DevGod;
+    if (s_cursor == kSkip && (dir != 0 || act))
+        g_Supervisor.cfg.frameskipConfig = (u8)((g_Supervisor.cfg.frameskipConfig + (dir < 0 ? 2 : 1)) % 3);
     if (inGame && act)
     {
         switch (s_cursor)
@@ -218,6 +220,7 @@ static void Ps2DevMenu()
     snprintf(s_line[kGoStage], sizeof(s_line[0]), "GO TO STAGE");
     snprintf(s_line[kGoEnding], sizeof(s_line[0]), "GO TO ENDING");
     snprintf(s_line[kGod], sizeof(s_line[0]), "GOD MODE   %s", g_Ps2DevGod ? "ON" : "OFF");
+    snprintf(s_line[kSkip], sizeof(s_line[0]), "FRAMESKIP  %d (1 = 30 fps)", (int)g_Supervisor.cfg.frameskipConfig);
     snprintf(s_line[kLives], sizeof(s_line[0]), "LIVES 8");
     snprintf(s_line[kBombs], sizeof(s_line[0]), "BOMBS 8");
     snprintf(s_line[kPower], sizeof(s_line[0]), "POWER MAX");
@@ -1341,6 +1344,12 @@ ZunResult Supervisor::LoadConfig(const char *configFilename)
         g_ControllerMapping = g_Supervisor.cfg.controllerMapping;
     }
     g_Supervisor.cfg.colorAddEmulation = 1;
+#ifdef TH07_PS2_FRAMESKIP
+    // The game's own frame skip (0, 1 or 2): 1 draws every 2nd frame while the logic still runs 60 times a second,
+    // so the speed is unchanged and the picture is a steady 30. Not set by default. The value is part of cfg, so a
+    // replay recorded with another value is not written (ReplayManager compares cfg).
+    g_Supervisor.cfg.frameskipConfig = TH07_PS2_FRAMESKIP;
+#endif
     if (this->cfg.noVertexBuffers)
     {
         g_GameErrorContext.Log("頂点バッファの使用を抑制します\n");
