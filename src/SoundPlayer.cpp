@@ -300,6 +300,25 @@ static void InitBgmData(ThBgmDataSource *pBgm, ThBgmFormat *pFmt)
 // few big reads from the disk instead of one synchronous read per mixer step (PS2 only).
 #define TH07_BGM_FILE_BUFFER_SIZE (32 * 1024)
 
+#if defined(__PS2__) && !defined(TH07_PS2_NO_BGM_TIMING)
+// Diagnostic only, no behaviour change: how long the steps of a music change block the main thread, to find the
+// hitch heard when a track is changed or left. Printed to the console as "bgm <step>: N ms". Removed by
+// TH07_PS2_NO_BGM_TIMING.
+#include <SDL2/SDL_timer.h>
+struct BgmStepTimer
+{
+    const char *name;
+    u64 start;
+    explicit BgmStepTimer(const char *n) : name(n), start(SDL_GetTicks64()) {}
+    ~BgmStepTimer() { printf("bgm %s: %u ms\n", name, (unsigned)(SDL_GetTicks64() - start)); }
+};
+#define BGM_CAT2(a, b) a##b
+#define BGM_CAT(a, b) BGM_CAT2(a, b)
+#define BGM_STEP(n) BgmStepTimer BGM_CAT(bgmStepTimer_, __LINE__)(n)
+#else
+#define BGM_STEP(n) ((void)0)
+#endif
+
 static void ThBgmDataSource_closeFile(ThBgmDataSource *pBgm)
 {
     if (pBgm->file)
@@ -616,10 +635,12 @@ ZunResult SoundPlayer::StartBGM(const char *path)
 
 ZunResult SoundPlayer::ReopenBGM(const char *name)
 {
+    BGM_STEP("reopen total");
     i32 fmtIdx = GetFmtIndexByName(name);
     StopBGM();
 
     this->bgmDataSource = new ThBgmDataSource;
+    BGM_STEP("reopen after stop (open file + start stream)");
     if (!ThBgmDataSource_init_file(this->bgmDataSource, this->bgmArchivePath,
                                    &this->bgmFmtData[fmtIdx]))
     {
@@ -665,6 +686,7 @@ ZunResult SoundPlayer::PreloadBGM(i32 idx, const char *path)
         return ZUN_SUCCESS;
     }
 
+    BGM_STEP("preload total");
     SAFE_FREE(this->bgmPreloadData[idx]);
     Supervisor::DebugPrint("Streming BGM PreLoad %d\n", idx);
     file = fopen(this->bgmArchivePath, "rb");
@@ -714,6 +736,7 @@ ZunResult SoundPlayer::LoadBGM(i32 idx)
     {
         return ZUN_ERROR;
     }
+    BGM_STEP("load (preloaded) total");
     Supervisor::DebugPrint("Streming BGM Load no %d\n", idx);
     StopBGM();
 
@@ -742,6 +765,7 @@ ZunResult SoundPlayer::LoadBGM(i32 idx)
 
 void SoundPlayer::StopBGM()
 {
+    BGM_STEP("stop");
     if (this->backgroundMusic)
     {
         Supervisor::DebugPrint("Streming BGM stop\n");
