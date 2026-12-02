@@ -22,6 +22,9 @@ static bool s_Ready = false;
 // Diagnostic shown next to the fps counter: the buttons GetButtons() reports this frame, in hex (0 = none).
 // The console log is not visible on hardware, so this is the only way to see it there.
 u32 g_Ps2PadHeld = 0;
+#ifdef TH07_PS2_DEVMENU
+extern bool g_Ps2DevMenuOpen; // Supervisor.cpp
+#endif
 u32 g_Ps2PadMode = 0; // pad.mode from the last successful read (0x41 digital, 0x73 analog, ...)
 // Result of Ps2Pad::Init, shown on the title screen: 0 not tried, 1 no pad modules, 2 port open failed, 3 ready
 int g_Ps2PadInit = 0;
@@ -175,6 +178,10 @@ u16 Ps2Pad::GetButtons()
         if (pad.ljoy_v > 128 + STICK_DEADZONE)
             out |= TH_BUTTON_DOWN;
     }
+#ifdef TH07_PS2_DEVMENU
+    if (g_Ps2DevMenuOpen)
+        return 0; // the dev menu (Supervisor.cpp) reads the raw bits; the game sees no input while it is open
+#endif
     return out;
 }
 #endif

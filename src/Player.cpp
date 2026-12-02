@@ -1,5 +1,9 @@
 #include "Player.hpp"
 
+#ifdef TH07_PS2_DEVMENU
+extern bool g_Ps2DevGod; // Supervisor.cpp
+#endif
+
 #include "AnmIdx.hpp"
 #include "AnmManager.hpp"
 #include "AsciiManager.hpp"
@@ -944,6 +948,10 @@ i32 Player::CalcKillboxCollision(ZunVec3 *center, ZunVec3 *size)
 #ifdef TH07_PS2_TEST_NO_DAMAGE
     return PLAYER_COLLISION_NONE; // test builds only: bullets, enemies and lasers pass through the player
 #endif
+#ifdef TH07_PS2_DEVMENU
+    if (g_Ps2DevGod)
+        return PLAYER_COLLISION_NONE; // dev menu "GOD MODE": same as above, switched at run time
+#endif
     g_ReplayManager->replayEventFlags = g_ReplayManager->replayEventFlags | 2;
     if (this->playerState == PLAYER_STATE_BORDER)
     {
@@ -1069,6 +1077,10 @@ i32 Player::CalcLaserHitbox(ZunVec3 *center, ZunVec3 *size, ZunVec3 *origin, f32
 LASER_COLLISION:
 #ifdef TH07_PS2_TEST_NO_DAMAGE
     return PLAYER_COLLISION_NONE; // test builds only: bullets, enemies and lasers pass through the player
+#endif
+#ifdef TH07_PS2_DEVMENU
+    if (g_Ps2DevGod)
+        return PLAYER_COLLISION_NONE; // dev menu "GOD MODE": same as above, switched at run time
 #endif
     g_ReplayManager->replayEventFlags = g_ReplayManager->replayEventFlags | 2;
     if (this->playerState == PLAYER_STATE_BORDER)

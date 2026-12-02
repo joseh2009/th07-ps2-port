@@ -138,6 +138,107 @@ static void Ps2TakeTopCallbacks(Ps2CbStat *table, f64 scale, Ps2DiagTop *out, in
     }
 }
 extern u32 g_Ps2PadHeld;
+#ifdef TH07_PS2_DEVMENU
+// Developer menu, opened with L3 (left stick press). Only for test builds: it jumps between stages, ends the run and
+// gives lives/bombs/power, so it must not be used for scores or replays. While it is open the game gets no pad input
+// (Ps2Pad.cpp). Everything is off until an item is chosen. Risk: stage jumps skip the replay recording of the skipped
+// stages (SaveReplay already ignores missing stages) and the "ending" item counts a clear in the play statistics.
+bool g_Ps2DevMenuOpen = false;
+bool g_Ps2DevGod = false; // read by Player.cpp: bullets, enemies and lasers do not hit the player
+static void Ps2DevMenu()
+{
+    static u32 s_prev = 0xffffffff;
+    static int s_cursor = 0;
+    static int s_stageSel = 0; // 0..7 -> STAGE1..STAGE6, EXTRASTAGE, PHANTASMSTAGE
+    enum { kStage, kGoStage, kGoEnding, kGod, kLives, kBombs, kPower, kClose, kCount };
+    const u32 h = g_Ps2PadHeld;
+    if ((h & 0x30000) != 0) // no pad data this frame: do not count it as a release/press
+        return;
+    const u32 pressed = (s_prev == 0xffffffff) ? 0 : (h & ~s_prev);
+    s_prev = h;
+    if (pressed & 0x0002) // L3
+        g_Ps2DevMenuOpen = !g_Ps2DevMenuOpen;
+    if (!g_Ps2DevMenuOpen)
+        return;
+    const bool inGame = g_Supervisor.curState == SUPERVISOR_STATE_GAMEMANAGER && g_GameManager.globals != nullptr;
+    if (pressed & 0x0010)
+        s_cursor = (s_cursor + kCount - 1) % kCount;
+    if (pressed & 0x0040)
+        s_cursor = (s_cursor + 1) % kCount;
+    const int dir = ((pressed & 0x0020) ? 1 : 0) - ((pressed & 0x0080) ? 1 : 0);
+    const bool act = (pressed & 0x4000) != 0; // cross
+    if (pressed & 0x2000) // circle
+        g_Ps2DevMenuOpen = false;
+    if (s_cursor == kStage && dir != 0)
+        s_stageSel = (s_stageSel + 8 + dir) % 8;
+    if (s_cursor == kGod && (dir != 0 || act))
+        g_Ps2DevGod = !g_Ps2DevGod;
+    if (inGame && act)
+    {
+        switch (s_cursor)
+        {
+        case kGoStage:
+            // Same path as the retry item of the pause menu: the stage chain is cut and registered again, and
+            // GameManager::AddedCallback does currentStage++.
+            g_GameManager.currentStage = STAGE1 + s_stageSel - 1;
+            g_Supervisor.curState = SUPERVISOR_STATE_NEXT_STAGE;
+            g_Ps2DevMenuOpen = false;
+            break;
+        case kGoEnding:
+            // Same assignments as Gui.cpp when the last stage is cleared.
+            g_GameManager.finished = 1;
+            g_GameManager.globals->guiScore = g_GameManager.globals->score;
+            g_Supervisor.curState = SUPERVISOR_STATE_ENDING;
+            g_Ps2DevMenuOpen = false;
+            break;
+        case kLives:
+            g_GameManager.SetLivesRemaining(8);
+            g_GameManager.RegenerateGameIntegrityCsum();
+            break;
+        case kBombs:
+            g_GameManager.SetBombsRemainingAndComputeCsum(8);
+            break;
+        case kPower:
+            g_GameManager.SetCurrentPower(128);
+            g_GameManager.RegenerateGameIntegrityCsum();
+            break;
+        case kClose:
+            g_Ps2DevMenuOpen = false;
+            break;
+        }
+    }
+    else if (act && s_cursor == kClose)
+        g_Ps2DevMenuOpen = false;
+    if (!g_Ps2DevMenuOpen)
+        return;
+
+    static const char *const kStageName[8] = {"1", "2", "3", "4", "5", "6", "EXTRA", "PHANTASM"};
+    static char s_line[kCount][40];
+    snprintf(s_line[kStage], sizeof(s_line[0]), "STAGE      < %s >", kStageName[s_stageSel]);
+    snprintf(s_line[kGoStage], sizeof(s_line[0]), "GO TO STAGE");
+    snprintf(s_line[kGoEnding], sizeof(s_line[0]), "GO TO ENDING");
+    snprintf(s_line[kGod], sizeof(s_line[0]), "GOD MODE   %s", g_Ps2DevGod ? "ON" : "OFF");
+    snprintf(s_line[kLives], sizeof(s_line[0]), "LIVES 8");
+    snprintf(s_line[kBombs], sizeof(s_line[0]), "BOMBS 8");
+    snprintf(s_line[kPower], sizeof(s_line[0]), "POWER MAX");
+    snprintf(s_line[kClose], sizeof(s_line[0]), "CLOSE (O)");
+    const u32 savedColor = g_AsciiManager.color;
+    ZunVec3 pos;
+    pos.x = 120.0f;
+    pos.y = 96.0f;
+    pos.z = 0.0f;
+    g_AsciiManager.color = 0xffffff00;
+    g_AsciiManager.AddString(&pos, inGame ? "DEV MENU  (L3 closes)" : "DEV MENU  (start a game first)");
+    for (int i = 0; i < kCount; i++)
+    {
+        pos.y = 120.0f + 18.0f * i;
+        g_AsciiManager.color = (i == s_cursor) ? 0xffff6060 : 0xffffffff;
+        g_AsciiManager.AddString(&pos, s_line[i]);
+    }
+    g_AsciiManager.color = savedColor;
+}
+#endif
+extern u32 g_Ps2PadHeld;
 extern u32 g_Ps2PadMode;
 extern int g_Ps2PadInit;  // Ps2Pad.cpp
 extern int g_Ps2FilesOk;  // ps2boot.cpp
@@ -971,6 +1072,9 @@ LAB_00439350:
                 g_Ps2DiagOn = !g_Ps2DiagOn;
             s_prevHeld = g_Ps2PadHeld;
         }
+#ifdef TH07_PS2_DEVMENU
+        Ps2DevMenu();
+#endif
         if (g_Ps2DiagOn)
         {
             static char s_Diag[24][100];
