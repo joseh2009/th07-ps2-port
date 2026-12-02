@@ -73,6 +73,7 @@ Controls: standard pad (cross = shoot, circle = bomb, ...).
 | `TH07_PS2_TEST_NO_DAMAGE` | off | **Test only, changes gameplay:** the player is never hit | Replays desync; scores saved by this build are not legitimate (back up `score.dat`) |
 | `TH07_PS2_NO_EXIT_TRAP` | off | Old behaviour: `abort()` / `exit()` return to the PS2 browser | By default a `CRASH:` screen with the reason and the log is shown instead; not exercised on PCSX2 or console |
 | `TH07_PS2_NO_BLACK_CAPTURE` | off | Screen captures allocate the full frame copy (old behaviour) | Brings back the 672 KB `new` that crashed at the start of Stage 4. The new path paints the same black (SDL check on the host) |
+| `TH07_PS2_NO_QUEUE_BEFORE_FREE` | off | A texture drawn in this frame's queue runs the queue (`gsKit_queue_exec` + `gsKit_finish`) before its memory is freed | Brings back grey noise on the ending background (the GS read freed memory). Hypothesis, not yet confirmed on console |
 | `TH07_PS2_NO_REPLAY_TRIM` | off | Replay recorder keeps 2 x 450 KB per stage (old behaviour) | Brings back the out of memory at Stage 5/6. Replay files are unchanged (same bytes saved) |
 | `TH07_PS2_AUDIO_PROFILE` | off | Extra panel lines: audio parts and the sprite flush (ms per frame) | Measurement only; adds a few timer reads per frame |
 

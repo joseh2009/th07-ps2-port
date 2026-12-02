@@ -58,6 +58,7 @@ class PS2GS : public ZunGraphics
     {
         GSTEXTURE gs;
         bool alive = false;
+        bool queued = false; // drawn from this frame's queue: the GS may still read Mem (see ReleaseTextureMemory)
         f32 scaleU = 1.0f, scaleV = 1.0f; // image size / (power of two) texture size
     };
 

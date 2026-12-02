@@ -589,6 +589,17 @@ void PS2GS::ReleaseTextureMemory(Tex *tex)
 {
     FlushPending();
     PS2_WAIT_FOR_GS();
+    // The queued texture upload points at Mem and is read only when the queue runs. A texture made and freed within
+    // one frame (ending background, title/result images) would be read after free(): grey noise. Run the queue first.
+    // TH07_PS2_NO_QUEUE_BEFORE_FREE restores the old behaviour. Risk: one extra GS wait per such texture per frame.
+#ifndef TH07_PS2_NO_QUEUE_BEFORE_FREE
+    if (tex->queued && gs)
+    {
+        gsKit_queue_exec(gs);
+        gsKit_finish();
+    }
+#endif
+    tex->queued = false;
     if (tex->alive && gs)
         gsKit_TexManager_free(gs, &tex->gs);
     if (tex->gs.Mem)
@@ -1058,6 +1069,7 @@ void PS2GS::FlushBatch(bool textured)
         ApplyRenderState();
         boundTexture->gs.Filter = GS_FILTER_LINEAR;
         g_Ps2BindsThisFrame++;
+        boundTexture->queued = true;
         gsKit_TexManager_bind(gs, &boundTexture->gs);
         gsKit_prim_list_triangle_goraud_texture_uv_3d(gs, &boundTexture->gs, (int)uvBatch.size(), uvBatch.data());
         uvBatch.clear();
@@ -1074,6 +1086,7 @@ void PS2GS::FlushBatch(bool textured)
     {
         boundTexture->gs.Filter = GS_FILTER_LINEAR;
         g_Ps2BindsThisFrame++;
+        boundTexture->queued = true;
         gsKit_TexManager_bind(gs, &boundTexture->gs);
         gsKit_prim_list_triangle_goraud_texture_stq_3d(gs, &boundTexture->gs, (int)count, texBatch.data());
         texBatch.clear();
