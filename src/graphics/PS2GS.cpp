@@ -51,6 +51,15 @@ unsigned g_Ps2TexCount = 0;
 // Binds: texture binds in batches. Upload: bytes of texel data written into EE RAM (CT16 = 2 bytes, CT32 = 4).
 u32 g_Ps2BindsThisFrame = 0, g_Ps2BindsLastFrame = 0;
 u32 g_Ps2UploadThisFrame = 0, g_Ps2UploadLastFrame = 0;
+// Bumped every time the draw queue is sent to the GS. A texture drawn in the current epoch is still read by queued
+// upload packets, so its memory must not be freed or rewritten until the queue has run.
+static u32 g_QueueEpoch = 1;
+static void Ps2RunQueue(GSGLOBAL *g)
+{
+    gsKit_queue_exec(g);
+    gsKit_finish();
+    g_QueueEpoch++;
+}
 bool g_Ps2TexAllocFailed = false; // set when a texture could not be allocated; AnmManager turns it into a load error
 static bool g_Ps2NextTexture16 = false; // one-shot: the next SetTextureImage stores A1B5G5R5 (CT16), half the RAM
 
@@ -466,6 +475,7 @@ void PS2GS::ApplyRenderState()
         if ((u8 *)q->pool_max[q->dbuf] - (u8 *)q->pool_cur < 64 * 1024)
         {
             gsKit_queue_exec(gs);
+            g_QueueEpoch++;
         }
     }
 
@@ -593,13 +603,10 @@ void PS2GS::ReleaseTextureMemory(Tex *tex)
     // one frame (ending background, title/result images) would be read after free(): grey noise. Run the queue first.
     // TH07_PS2_NO_QUEUE_BEFORE_FREE restores the old behaviour. Risk: one extra GS wait per such texture per frame.
 #ifndef TH07_PS2_NO_QUEUE_BEFORE_FREE
-    if (tex->queued && gs)
-    {
-        gsKit_queue_exec(gs);
-        gsKit_finish();
-    }
+    if (tex->queuedEpoch == g_QueueEpoch && gs)
+        Ps2RunQueue(gs);
 #endif
-    tex->queued = false;
+    tex->queuedEpoch = 0;
     if (tex->alive && gs)
         gsKit_TexManager_free(gs, &tex->gs);
     if (tex->gs.Mem)
@@ -790,6 +797,12 @@ void PS2GS::SetTextureSubImage(i32 xoffset, i32 yoffset, i32 width, i32 height, 
     Tex *tex = boundTexture;
     if (tex == nullptr || !tex->alive)
         return;
+#ifndef TH07_PS2_NO_QUEUE_BEFORE_FREE
+    // Same hazard as in ReleaseTextureMemory: text lines are rewritten into a texture that earlier draws of this frame
+    // still point at, which shows as new text over old text ("ghosting").
+    if (tex->queuedEpoch == g_QueueEpoch)
+        Ps2RunQueue(gs);
+#endif
 
     if (data)
         ConvertAndStore(tex, xoffset, yoffset, width, height, PIXEL_RGBA, PIXEL_UNSIGNED_BYTE, data);
@@ -1069,7 +1082,7 @@ void PS2GS::FlushBatch(bool textured)
         ApplyRenderState();
         boundTexture->gs.Filter = GS_FILTER_LINEAR;
         g_Ps2BindsThisFrame++;
-        boundTexture->queued = true;
+        boundTexture->queuedEpoch = g_QueueEpoch;
         gsKit_TexManager_bind(gs, &boundTexture->gs);
         gsKit_prim_list_triangle_goraud_texture_uv_3d(gs, &boundTexture->gs, (int)uvBatch.size(), uvBatch.data());
         uvBatch.clear();
@@ -1086,7 +1099,7 @@ void PS2GS::FlushBatch(bool textured)
     {
         boundTexture->gs.Filter = GS_FILTER_LINEAR;
         g_Ps2BindsThisFrame++;
-        boundTexture->queued = true;
+        boundTexture->queuedEpoch = g_QueueEpoch;
         gsKit_TexManager_bind(gs, &boundTexture->gs);
         gsKit_prim_list_triangle_goraud_texture_stq_3d(gs, &boundTexture->gs, (int)count, texBatch.data());
         texBatch.clear();
@@ -1333,8 +1346,10 @@ void PS2GS::SwapBuffers()
     gsKit_TexManager_nextFrame(gs);
     gsKit_sync_flip(gs);
     gsKit_queue_exec(gs);
+    g_QueueEpoch++;
 #else
     gsKit_queue_exec(gs);
+    g_QueueEpoch++;
     gsKit_finish();
     gsKit_sync_flip(gs);
     gsKit_TexManager_nextFrame(gs);
