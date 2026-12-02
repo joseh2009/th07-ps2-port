@@ -2477,6 +2477,54 @@ void AnmManager::ReleaseSurface(i32 surfaceIdx)
     }
 }
 
+#if defined(__PS2__) && !defined(TH07_PS2_NO_SURFACE_BANDS)
+// A full-screen JPG (640x480 -> 1024x512 texture, 2 MB; the credits 640x627 -> 1024x1024, 4 MB) does not fit in the
+// ~2.3 MB of GS VRAM left after the frame buffers, so the GS read garbage (grey noise). Draw it in bands of 64 rows:
+// same pixels, same positions, each band a small texture. Hypothesis from the VRAM size, not yet seen on console.
+// shortcut: assumes the surface rows are contiguous (pitch == w * 4, true for SDL RGBA32) and a 1:1 vertical scale;
+// rows above the image (negative scroll) are skipped, not wrapped.
+static void Ps2DrawSurfaceBands(SDL_Surface *surf, f32 x, f32 y, f32 drawW, f32 drawH, f32 u0Px, f32 u1Px, i32 srcTop)
+{
+    constexpr i32 kBandRows = 64;
+    for (i32 row = 0; row < (i32)drawH; row += kBandRows)
+    {
+        i32 rows = (i32)drawH - row < kBandRows ? (i32)drawH - row : kBandRows;
+        const i32 srcRow = srcTop + row;
+        // Rows outside the image (credits scrolled past its end) are not drawn; the frame is cleared to black anyway.
+        if (srcRow < 0 || srcRow >= surf->h)
+        {
+            continue;
+        }
+        if (srcRow + rows > surf->h)
+        {
+            rows = surf->h - srcRow;
+        }
+        GfxTextureHandle tex = g_Supervisor.gfxDevice->CreateTexture();
+        g_Supervisor.gfxDevice->BindTexture(tex);
+        ++g_AnmManager->textureWriteGen;
+        g_Supervisor.gfxDevice->SetTextureImage(surf->w, rows, PIXEL_RGBA, PIXEL_UNSIGNED_BYTE,
+                                                (u8 *)surf->pixels + (size_t)srcRow * surf->pitch);
+
+        VertexTex1DiffuseXyzrhw vertices[4];
+        const f32 yTop = y + row, yBottom = y + row + rows;
+        vertices[0].pos = ZunVec3(x, yTop, 0.0f);
+        vertices[1].pos = ZunVec3(x + drawW, yTop, 0.0f);
+        vertices[2].pos = ZunVec3(x, yBottom, 0.0f);
+        vertices[3].pos = ZunVec3(x + drawW, yBottom, 0.0f);
+        vertices[0].w = vertices[1].w = vertices[2].w = vertices[3].w = 1.0f;
+        const f32 u0 = u0Px / surf->w, u1 = u1Px / surf->w;
+        vertices[0].textureUV = {u0, 0.0f};
+        vertices[1].textureUV = {u1, 0.0f};
+        vertices[2].textureUV = {u0, 1.0f};
+        vertices[3].textureUV = {u1, 1.0f};
+        vertices[0].diffuse.color = vertices[1].diffuse.color = vertices[2].diffuse.color =
+            vertices[3].diffuse.color = 0xFFFFFFFF;
+        g_Supervisor.gfxDevice->DrawPrimitiveUP(PRIM_TRIANGLE_STRIP, 2, vertices, sizeof(VertexTex1DiffuseXyzrhw));
+        g_Supervisor.gfxDevice->DeleteTexture(tex);
+    }
+}
+#endif
+
 void AnmManager::CopySurfaceToBackBuffer(i32 surfaceIdx, i32 left, i32 top, i32 x, i32 y)
 {
     if (!this->surfacesBis[surfaceIdx])
@@ -2485,6 +2533,21 @@ void AnmManager::CopySurfaceToBackBuffer(i32 surfaceIdx, i32 left, i32 top, i32 
     }
 
     SDL_Surface *surf = this->surfacesBis[surfaceIdx];
+
+#if defined(__PS2__) && !defined(TH07_PS2_NO_SURFACE_BANDS)
+    if (left == 0 && top == 0)
+    {
+        g_Supervisor.gfxDevice->SetDepthMask(false);
+        g_Supervisor.gfxDevice->SetBlendMode(BLEND_NONE, BLEND_NONE);
+        g_Supervisor.gfxDevice->SetColorOp(COMPONENT_RGB, COLOR_OP_MODULATE);
+        g_Supervisor.gfxDevice->SetColorOp(COMPONENT_ALPHA, COLOR_OP_MODULATE);
+        g_Supervisor.gfxDevice->Disable(CAPS_ALPHA_TEST);
+        const f32 w = (f32)this->surfaceSourceInfo[surfaceIdx].width;
+        Ps2DrawSurfaceBands(surf, (f32)x, (f32)y, w, (f32)this->surfaceSourceInfo[surfaceIdx].height, 0.0f, w, 0);
+        g_Supervisor.gfxDevice->Enable(CAPS_ALPHA_TEST);
+        return;
+    }
+#endif
 
     GfxTextureHandle tex = g_Supervisor.gfxDevice->CreateTexture();
     g_Supervisor.gfxDevice->BindTexture(tex);
@@ -2536,6 +2599,16 @@ void AnmManager::DrawEndingRect(i32 surfaceIdx, i32 rectX, i32 rectY, i32 rectLe
 
     SDL_Surface *surf =
         this->surfaces[surfaceIdx] ? this->surfaces[surfaceIdx] : this->surfacesBis[surfaceIdx];
+
+#if defined(__PS2__) && !defined(TH07_PS2_NO_SURFACE_BANDS)
+    g_Supervisor.gfxDevice->SetDepthMask(false);
+    g_Supervisor.gfxDevice->SetBlendMode(BLEND_NONE, BLEND_NONE);
+    g_Supervisor.gfxDevice->SetColorOp(COMPONENT_RGB, COLOR_OP_MODULATE);
+    g_Supervisor.gfxDevice->SetColorOp(COMPONENT_ALPHA, COLOR_OP_MODULATE);
+    Ps2DrawSurfaceBands(surf, (f32)rectX, (f32)rectY, (f32)width, (f32)height, (f32)rectLeft, (f32)(rectLeft + width),
+                        rectTop);
+    return;
+#endif
 
     GfxTextureHandle tex = g_Supervisor.gfxDevice->CreateTexture();
     g_Supervisor.gfxDevice->BindTexture(tex);

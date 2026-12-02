@@ -606,6 +606,14 @@ void ReplayManager::SaveReplay(const char *filename, char *replayName)
             {
                 Supervisor::DebugPrint("info : Replay File write %s\n", filename);
                 replayData = (u8 *)malloc(0x100000);
+#ifdef __PS2__
+                // The heap is nearly full after a whole run: skip writing the replay instead of storing through NULL.
+                if (replayData == NULL)
+                {
+                    Supervisor::DebugPrint("error : out of memory, replay was not written\n");
+                    goto SKIP_WRITE;
+                }
+#endif
                 replayCopy = *mgr->data;
                 StopRecording();
                 i = g_GameManager.currentStage - 1;
@@ -667,6 +675,12 @@ void ReplayManager::SaveReplay(const char *filename, char *replayName)
                 lpBuffer = Lzss::Compress(replayData, replayCopy.head.sizeWithoutHeader,
                                           &replayCopy.head.compressedSize);
                 free(replayData);
+#ifdef __PS2__
+                if (lpBuffer == NULL)
+                {
+                    goto SKIP_WRITE;
+                }
+#endif
                 compressedSize = replayCopy.head.compressedSize;
                 csumPtr = &replayCopy.head.key;
                 csum = 0x3f000318;
@@ -748,6 +762,14 @@ void ReplayManager::SaveReplay2(const char *filename)
         {
             Supervisor::DebugPrint("info : Replay File rewrite %s\n", filename);
             replayData = (u8 *)malloc(0x100000);
+#ifdef __PS2__
+            // The heap is nearly full after a whole run: skip writing the replay instead of storing through NULL.
+            if (replayData == NULL)
+            {
+                Supervisor::DebugPrint("error : out of memory, replay was not written\n");
+                goto SKIP_WRITE;
+            }
+#endif
             replayCopy = *mgr->data;
             i = g_GameManager.currentStage - 1;
             if (i >= REPLAY_STAGE_COUNT) // PHANTASMSTAGE
@@ -793,6 +815,12 @@ void ReplayManager::SaveReplay2(const char *filename)
             lpBuffer = Lzss::Compress(replayData, replayCopy.head.sizeWithoutHeader,
                                       &replayCopy.head.compressedSize);
             free(replayData);
+#ifdef __PS2__
+            if (lpBuffer == NULL)
+            {
+                goto SKIP_WRITE;
+            }
+#endif
             compressedSize = replayCopy.head.compressedSize;
             csumPtr = &replayCopy.head.key;
             csum = 0x3f000318;
