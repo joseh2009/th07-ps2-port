@@ -2429,8 +2429,11 @@ void AnmManager::DrawStringFormat2(AnmVm *vm, u32 textColor, u32 outlineType, co
     vm->visible = 1;
 }
 
+static void Ps2ClearSurfaceBands(); // frees the cached bands of Ps2DrawSurfaceBands (PS2 only, empty elsewhere)
+
 ZunResult AnmManager::LoadSurface(i32 surfaceIdx, const char *path)
 {
+    Ps2ClearSurfaceBands();
     if (this->surfaces[surfaceIdx])
     {
         ReleaseSurface(surfaceIdx);
@@ -2465,6 +2468,7 @@ ZunResult AnmManager::LoadSurface(i32 surfaceIdx, const char *path)
 
 void AnmManager::ReleaseSurface(i32 surfaceIdx)
 {
+    Ps2ClearSurfaceBands(); // the cached bands point into the surface that is freed below
     if (this->surfaces[surfaceIdx])
     {
         SDL_FreeSurface(this->surfaces[surfaceIdx]);
@@ -2479,50 +2483,111 @@ void AnmManager::ReleaseSurface(i32 surfaceIdx)
 
 #if defined(__PS2__) && !defined(TH07_PS2_NO_SURFACE_BANDS)
 // A full-screen JPG (640x480 -> 1024x512 texture, 2 MB; the credits 640x627 -> 1024x1024, 4 MB) does not fit in the
-// ~2.3 MB of GS VRAM left after the frame buffers, so the GS read garbage (grey noise). Draw it in bands of 64 rows:
-// same pixels, same positions, each band a small texture. Hypothesis from the VRAM size, not yet seen on console.
+// ~2.3 MB of GS VRAM left after the frame buffers, so the GS read garbage (grey noise). It is drawn in bands of 64
+// rows of the source image, each a small texture: same pixels, same positions. Confirmed on console (ending, result).
+// The bands are kept between frames, so a still image is converted and uploaded once, not 8 times per frame (that cost
+// 33 ms per frame on the music screen). They are freed when the surface is released or loaded again.
+// TH07_PS2_NO_BAND_CACHE makes every band a one-frame texture again (the first version of this change).
 // shortcut: assumes the surface rows are contiguous (pitch == w * 4, true for SDL RGBA32) and a 1:1 vertical scale;
 // rows above the image (negative scroll) are skipped, not wrapped.
+namespace
+{
+constexpr i32 kBandRows = 64;
+struct Ps2Band
+{
+    SDL_Surface *surf;
+    void *pixels;
+    i32 top;
+    GfxTextureHandle tex;
+};
+Ps2Band g_Bands[16];
+i32 g_BandCount = 0;
+} // namespace
+
+static void Ps2ClearSurfaceBands()
+{
+    for (i32 i = 0; i < g_BandCount; i++)
+    {
+        if (g_Supervisor.gfxDevice)
+        {
+            g_Supervisor.gfxDevice->DeleteTexture(g_Bands[i].tex);
+        }
+    }
+    g_BandCount = 0;
+}
+
+static GfxTextureHandle Ps2BandTexture(SDL_Surface *surf, i32 bandTop, i32 rows)
+{
+#ifndef TH07_PS2_NO_BAND_CACHE
+    for (i32 i = 0; i < g_BandCount; i++)
+    {
+        if (g_Bands[i].surf == surf && g_Bands[i].pixels == surf->pixels && g_Bands[i].top == bandTop)
+        {
+            return g_Bands[i].tex;
+        }
+    }
+    if (g_BandCount == (i32)(sizeof(g_Bands) / sizeof(g_Bands[0])))
+    {
+        Ps2ClearSurfaceBands();
+    }
+#endif
+    GfxTextureHandle tex = g_Supervisor.gfxDevice->CreateTexture();
+    g_Supervisor.gfxDevice->BindTexture(tex);
+    ++g_AnmManager->textureWriteGen;
+    g_Supervisor.gfxDevice->SetTextureImage(surf->w, rows, PIXEL_RGBA, PIXEL_UNSIGNED_BYTE,
+                                            (u8 *)surf->pixels + (size_t)bandTop * surf->pitch);
+#ifndef TH07_PS2_NO_BAND_CACHE
+    g_Bands[g_BandCount++] = {surf, surf->pixels, bandTop, tex};
+#endif
+    return tex;
+}
+
 static void Ps2DrawSurfaceBands(SDL_Surface *surf, f32 x, f32 y, f32 drawW, f32 drawH, f32 u0Px, f32 u1Px, i32 srcTop)
 {
-    constexpr i32 kBandRows = 64;
-    for (i32 row = 0; row < (i32)drawH; row += kBandRows)
+    // Rows of the image that are shown. Rows outside it (credits scrolled past its end) are not drawn.
+    const i32 visTop = srcTop < 0 ? 0 : srcTop;
+    const i32 visBottom = srcTop + (i32)drawH < surf->h ? srcTop + (i32)drawH : surf->h;
+    if (visTop >= visBottom)
     {
-        i32 rows = (i32)drawH - row < kBandRows ? (i32)drawH - row : kBandRows;
-        const i32 srcRow = srcTop + row;
-        // Rows outside the image (credits scrolled past its end) are not drawn; the frame is cleared to black anyway.
-        if (srcRow < 0 || srcRow >= surf->h)
-        {
-            continue;
-        }
-        if (srcRow + rows > surf->h)
-        {
-            rows = surf->h - srcRow;
-        }
-        GfxTextureHandle tex = g_Supervisor.gfxDevice->CreateTexture();
+        return; // scrolled completely past the image: nothing to draw (found by the host test)
+    }
+    for (i32 bandTop = (visTop / kBandRows) * kBandRows; bandTop < visBottom; bandTop += kBandRows)
+    {
+        const i32 rows = surf->h - bandTop < kBandRows ? surf->h - bandTop : kBandRows;
+        const i32 r0 = bandTop > visTop ? bandTop : visTop;
+        const i32 r1 = bandTop + rows < visBottom ? bandTop + rows : visBottom;
+        GfxTextureHandle tex = Ps2BandTexture(surf, bandTop, rows);
         g_Supervisor.gfxDevice->BindTexture(tex);
-        ++g_AnmManager->textureWriteGen;
-        g_Supervisor.gfxDevice->SetTextureImage(surf->w, rows, PIXEL_RGBA, PIXEL_UNSIGNED_BYTE,
-                                                (u8 *)surf->pixels + (size_t)srcRow * surf->pitch);
 
         VertexTex1DiffuseXyzrhw vertices[4];
-        const f32 yTop = y + row, yBottom = y + row + rows;
+        const f32 yTop = y + (f32)(r0 - srcTop), yBottom = y + (f32)(r1 - srcTop);
         vertices[0].pos = ZunVec3(x, yTop, 0.0f);
         vertices[1].pos = ZunVec3(x + drawW, yTop, 0.0f);
         vertices[2].pos = ZunVec3(x, yBottom, 0.0f);
         vertices[3].pos = ZunVec3(x + drawW, yBottom, 0.0f);
         vertices[0].w = vertices[1].w = vertices[2].w = vertices[3].w = 1.0f;
         const f32 u0 = u0Px / surf->w, u1 = u1Px / surf->w;
-        vertices[0].textureUV = {u0, 0.0f};
-        vertices[1].textureUV = {u1, 0.0f};
-        vertices[2].textureUV = {u0, 1.0f};
-        vertices[3].textureUV = {u1, 1.0f};
+        const f32 v0 = (f32)(r0 - bandTop) / (f32)rows, v1 = (f32)(r1 - bandTop) / (f32)rows;
+        vertices[0].textureUV = {u0, v0};
+        vertices[1].textureUV = {u1, v0};
+        vertices[2].textureUV = {u0, v1};
+        vertices[3].textureUV = {u1, v1};
         vertices[0].diffuse.color = vertices[1].diffuse.color = vertices[2].diffuse.color =
             vertices[3].diffuse.color = 0xFFFFFFFF;
         g_Supervisor.gfxDevice->DrawPrimitiveUP(PRIM_TRIANGLE_STRIP, 2, vertices, sizeof(VertexTex1DiffuseXyzrhw));
+#ifdef TH07_PS2_NO_BAND_CACHE
         g_Supervisor.gfxDevice->DeleteTexture(tex);
+#endif
     }
+#ifndef TH07_PS2_NO_BAND_CACHE
+    // The bands stay bound to the GS: make the sprite code bind its own texture again (it skips a bind when it thinks
+    // that texture is still current).
+    g_Supervisor.gfxDevice->BindTexture({0});
+    g_AnmManager->currentTexture = 0;
+#endif
 }
+#else
+static void Ps2ClearSurfaceBands() {}
 #endif
 
 void AnmManager::CopySurfaceToBackBuffer(i32 surfaceIdx, i32 left, i32 top, i32 x, i32 y)
