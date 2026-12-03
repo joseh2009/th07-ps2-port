@@ -106,6 +106,7 @@ struct Ps2DiagTop
     void *fn;
     f64 ms;
 };
+Ps2Stall g_Ps2Stall[2];
 static Ps2DiagTop g_Ps2DiagCalcTop[6];
 static Ps2DiagTop g_Ps2DiagDrawTop[6];
 
@@ -1078,6 +1079,7 @@ LAB_00439350:
             {
                 g_Ps2DiagOn = !g_Ps2DiagOn;
 #ifdef TH07_PS2_AUDIO_PROFILE
+                g_Ps2Stall[0] = g_Ps2Stall[1] = Ps2Stall{nullptr, 0};
                 Ps2AudioStatsReset(); // the audio numbers count from the moment the panel is switched on (or off)
 #endif
             }
@@ -1088,9 +1090,9 @@ LAB_00439350:
 #endif
         if (g_Ps2DiagOn)
         {
-            static char s_Diag[26][100];
+            static char s_Diag[28][100];
 #ifdef TH07_PS2_AUDIO_PROFILE
-            const int diagLines = 26;
+            const int diagLines = 28;
 #else
             const int diagLines = 21;
 #endif
@@ -1144,6 +1146,13 @@ LAB_00439350:
                 sprintf(s_Diag[24], "Q min %d  EMPTY %u  gap max %u ms", g_Ps2AudQMin == 0x7fffffff ? -1 : g_Ps2AudQMin,
                         g_Ps2AudUnder, g_Ps2AudGapMaxMs);
                 sprintf(s_Diag[25], "bgm read max %u us", g_Ps2AudBgmMaxUs);
+                {
+                    const f64 msTick = 1000.0 / (f64)SDL_GetPerformanceFrequency();
+                    sprintf(s_Diag[26], "LONGEST calc %08lX %.0f ms", (unsigned long)(uintptr_t)g_Ps2Stall[0].fn,
+                            (f64)g_Ps2Stall[0].ticks * msTick);
+                    sprintf(s_Diag[27], "LONGEST draw %08lX %.0f ms", (unsigned long)(uintptr_t)g_Ps2Stall[1].fn,
+                            (f64)g_Ps2Stall[1].ticks * msTick);
+                }
 #endif
                 sprintf(s_Diag[13], "DRAW callbacks (address, ms/frame):");
                 for (int k = 0; k < 6; k++)

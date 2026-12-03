@@ -89,12 +89,28 @@ inline void Ps2CbRecord(Ps2CbStat *table, void *fn, u64 ticks)
     }
 }
 
+// The longest single call of a chain callback since the panel was switched on ([0] calc, [1] draw). The per-frame
+// averages above hide one-off stalls such as a scene change that loads files; this shows which callback it was.
+struct Ps2Stall
+{
+    void *fn;
+    u64 ticks;
+};
+extern Ps2Stall g_Ps2Stall[2];
+
 typedef u32 (*Ps2ChainFn)(void *);
 inline u32 Ps2TimedChainCall(Ps2ChainFn cb, void *arg, Ps2CbStat *table)
 {
     const u64 start = SDL_GetPerformanceCounter();
     const u32 result = cb(arg);
-    Ps2CbRecord(table, (void *)cb, SDL_GetPerformanceCounter() - start);
+    const u64 ticks = SDL_GetPerformanceCounter() - start;
+    Ps2CbRecord(table, (void *)cb, ticks);
+    Ps2Stall &st = g_Ps2Stall[table == g_Ps2DrawStats ? 1 : 0];
+    if (ticks > st.ticks)
+    {
+        st.fn = (void *)cb;
+        st.ticks = ticks;
+    }
     return result;
 }
 // The chain runners set which table their callbacks are recorded in, then call every callback through CHAIN_CALL.
