@@ -22,6 +22,60 @@ void Ps2SetNextTexture16(bool on);       // PS2GS.cpp
 #include "graphics/ZunGraphics.hpp"
 #include "utils.hpp"
 
+#if defined(__PS2__) && !defined(TH07_PS2_NO_LOAD_PUMP)
+#include "ps2audio.hpp"
+// Measured on console: the panel showed a 3.6 s gap between two audio pumps (queue empty 8 times, the music broke up)
+// while a screen was loading; the music read itself took under 0.5 ms. Loading a JPG or an ANM is one long call, so
+// the audio is topped up from inside it: every read of the JPG decoder and every ANM entry. The mixed audio is the
+// same, only produced earlier. The rest of a load (file read, texture upload) is not covered: see "gap max" on the
+// R3 panel. TH07_PS2_NO_LOAD_PUMP removes this.
+#define PS2_LOAD_PUMP() ps2audio_pump()
+static size_t Ps2PumpRWread(SDL_RWops *ctx, void *ptr, size_t size, size_t maxnum)
+{
+    ps2audio_pump();
+    SDL_RWops *inner = (SDL_RWops *)ctx->hidden.unknown.data1;
+    return inner->read(inner, ptr, size, maxnum);
+}
+static Sint64 Ps2PumpRWseek(SDL_RWops *ctx, Sint64 offset, int whence)
+{
+    SDL_RWops *inner = (SDL_RWops *)ctx->hidden.unknown.data1;
+    return inner->seek(inner, offset, whence);
+}
+static Sint64 Ps2PumpRWsize(SDL_RWops *ctx)
+{
+    SDL_RWops *inner = (SDL_RWops *)ctx->hidden.unknown.data1;
+    return inner->size(inner);
+}
+static int Ps2PumpRWclose(SDL_RWops *ctx)
+{
+    SDL_RWops *inner = (SDL_RWops *)ctx->hidden.unknown.data1;
+    const int r = inner->close(inner);
+    SDL_FreeRW(ctx);
+    return r;
+}
+// Wraps `inner` (which it takes over); returns `inner` itself if the wrapper cannot be allocated.
+static SDL_RWops *Ps2PumpRWops(SDL_RWops *inner)
+{
+    SDL_RWops *w = SDL_AllocRW();
+    if (!w || !inner)
+    {
+        if (w)
+            SDL_FreeRW(w);
+        return inner;
+    }
+    w->read = Ps2PumpRWread;
+    w->seek = Ps2PumpRWseek;
+    w->size = Ps2PumpRWsize;
+    w->close = Ps2PumpRWclose;
+    w->write = nullptr;
+    w->type = inner->type;
+    w->hidden.unknown.data1 = inner;
+    return w;
+}
+#else
+#define PS2_LOAD_PUMP() ((void)0)
+#endif
+
 AnmManager *g_AnmManager;
 
 VertexTex1DiffuseXyzrhw g_QuadVertices[4];
@@ -541,6 +595,7 @@ i32 AnmManager::LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset)
     while (true)
     {
         res = LoadAnm(anmIdx, entry, spriteIdxOffset, ownsMemory);
+        PS2_LOAD_PUMP();
         if (res < 0)
         {
             this->anmFiles[startIdx].childCount = anmIdx - startIdx;
@@ -2446,8 +2501,12 @@ ZunResult AnmManager::LoadSurface(i32 surfaceIdx, const char *path)
     }
 
     SDL_RWops *rw = SDL_RWFromMem(data, g_LastFileSize);
+#if defined(__PS2__) && !defined(TH07_PS2_NO_LOAD_PUMP)
+    rw = Ps2PumpRWops(rw);
+#endif
     SDL_Surface *surf = IMG_Load_RW(rw, 1);
     free(data);
+    PS2_LOAD_PUMP();
 
     if (!surf)
     {
@@ -2456,6 +2515,7 @@ ZunResult AnmManager::LoadSurface(i32 surfaceIdx, const char *path)
 
     this->surfaces[surfaceIdx] = SDL_ConvertSurfaceFormat(surf, SDL_PIXELFORMAT_RGBA32, 0);
     SDL_FreeSurface(surf);
+    PS2_LOAD_PUMP();
 
     this->surfaceSourceInfo[surfaceIdx].width = this->surfaces[surfaceIdx]->w;
     this->surfaceSourceInfo[surfaceIdx].height = this->surfaces[surfaceIdx]->h;
