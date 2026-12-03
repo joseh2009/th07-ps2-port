@@ -664,6 +664,26 @@ void PS2GS::ConvertAndStore(Tex *tex, i32 x, i32 y, i32 w, i32 h, PixelFormat fm
     const u8 *src = (const u8 *)data;
     g_Ps2UploadThisFrame += (u32)w * (u32)h * (ct16 ? 2u : 4u);
 
+#ifndef TH07_PS2_NO_FAST_CONVERT
+    // The common case (RGBA bytes into a 32-bit texture: all JPG backgrounds and the ANM textures) one word per pixel,
+    // without the per-pixel branches below. Same result as PackGS: the colour bytes stay, alpha becomes (a + 1) >> 1.
+    // The general loop took ~33 ms for a 640x480 background on console. TH07_PS2_NO_FAST_CONVERT removes this.
+    if (type == PIXEL_UNSIGNED_BYTE && fmt != PIXEL_RGB && !ct16 && (((uintptr_t)src) & 3) == 0)
+    {
+        for (i32 row = 0; row < h; row++)
+        {
+            const u32 *s = (const u32 *)(src + (size_t)row * w * 4);
+            u32 *d = tex->gs.Mem + (size_t)(y + row) * stride + x;
+            for (i32 i = 0; i < w; i++)
+            {
+                const u32 v = s[i];
+                d[i] = (v & 0x00FFFFFFu) | ((((v >> 24) + 1u) >> 1) << 24);
+            }
+        }
+        return;
+    }
+#endif
+
     for (i32 row = 0; row < h; row++)
     {
         u32 *dst32 = tex->gs.Mem + (size_t)(y + row) * stride + x;
