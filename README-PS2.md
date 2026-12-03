@@ -81,7 +81,7 @@ Controls: standard pad (cross = shoot, circle = bomb, ...).
 | `TH07_PS2_BAND_CACHE` | off | The 64-row bands of full-screen JPGs stay as textures between frames | Made the whole screen flicker on console (hypothesis: 2 MB of bands exceed GS VRAM together with the menu textures). Off by default; it would remove ~33 ms of draw on the music screen |
 | `TH07_PS2_NO_EXTRA_PUMP` | off | Audio is topped up once per Render call only | Brings back the music stutter when a frame is slow (hypothesis, not measured) |
 | `TH07_PS2_NO_REPLAY_TRIM` | off | Replay recorder keeps 2 x 450 KB per stage (old behaviour) | Brings back the out of memory at Stage 5/6. Replay files are unchanged (same bytes saved) |
-| `TH07_PS2_AUDIO_PROFILE` | off | Extra panel lines: audio parts and the sprite flush (ms per frame) | Measurement only; adds a few timer reads per frame |
+| `TH07_PS2_AUDIO_PROFILE` | off | Extra panel lines: audio parts and the sprite flush (ms per frame) | Measurement only; adds a few timer reads per frame | Also two panel lines: `Q min` (smallest audsrv queue in bytes), `EMPTY` (pumps that found it empty = audible gap), `gap max` (ms between pumps), `bgm read max` (us). They count from the moment the panel is switched on with R3.
 
 All R3 panel values, including heap, pad and texture binds, refresh with the fps counter (twice a second). The
 top-left status line still shows the pad live.

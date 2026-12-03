@@ -96,6 +96,9 @@ static f64 g_Ps2DiagMs[PS2_T_COUNT]; // average ms per frame for each timer slot
 u64 g_Ps2TimerTicks[PS2_T_COUNT];
 #ifdef TH07_PS2_AUDIO_PROFILE
 static f64 g_Ps2DiagAud[PS2_AUD_COUNT]; // ms per frame
+extern u32 g_Ps2AudUnder, g_Ps2AudGapMaxMs, g_Ps2AudBgmMaxUs; // ps2audio.cpp
+extern int g_Ps2AudQMin;
+void Ps2AudioStatsReset();
 #endif
 // The most expensive chain callbacks of the last interval, in ms per frame, for the panel.
 struct Ps2DiagTop
@@ -1072,7 +1075,12 @@ LAB_00439350:
             static u32 s_prevHeld = 0;
             const bool padValid = (g_Ps2PadHeld & 0x30000) == 0;
             if (padValid && (g_Ps2PadHeld & 0x0004) && !(s_prevHeld & 0x0004) && (s_prevHeld & 0x30000) == 0)
+            {
                 g_Ps2DiagOn = !g_Ps2DiagOn;
+#ifdef TH07_PS2_AUDIO_PROFILE
+                Ps2AudioStatsReset(); // the audio numbers count from the moment the panel is switched on (or off)
+#endif
+            }
             s_prevHeld = g_Ps2PadHeld;
         }
 #ifdef TH07_PS2_DEVMENU
@@ -1080,9 +1088,9 @@ LAB_00439350:
 #endif
         if (g_Ps2DiagOn)
         {
-            static char s_Diag[24][100];
+            static char s_Diag[26][100];
 #ifdef TH07_PS2_AUDIO_PROFILE
-            const int diagLines = 24;
+            const int diagLines = 26;
 #else
             const int diagLines = 21;
 #endif
@@ -1133,6 +1141,9 @@ LAB_00439350:
                 sprintf(s_Diag[22], "bgm %.2f sfx %.2f mix %.2f", a[PS2_AUD_BGM], a[PS2_AUD_SFX],
                         a[PS2_AUD_MIX] - a[PS2_AUD_BGM] - a[PS2_AUD_SFX]);
                 sprintf(s_Diag[23], "anm %.2f GS %.2f", t[PS2_T_ANM_FLUSH], t[PS2_T_PRESENT]);
+                sprintf(s_Diag[24], "Q min %d  EMPTY %u  gap max %u ms", g_Ps2AudQMin == 0x7fffffff ? -1 : g_Ps2AudQMin,
+                        g_Ps2AudUnder, g_Ps2AudGapMaxMs);
+                sprintf(s_Diag[25], "bgm read max %u us", g_Ps2AudBgmMaxUs);
 #endif
                 sprintf(s_Diag[13], "DRAW callbacks (address, ms/frame):");
                 for (int k = 0; k < 6; k++)

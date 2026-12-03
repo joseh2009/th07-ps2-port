@@ -20,6 +20,19 @@ void Ps2SifInitOnce();              // ps2boot.cpp
 size_t g_Ps2AudioBytes = 0; // EE RAM held by decoded effects (read by Ps2HeapLog)
 #ifdef TH07_PS2_AUDIO_PROFILE
 u64 g_Ps2AudTicks[PS2_AUD_COUNT];
+// Stutter hunt (shown on the R3 panel): does the audsrv queue run dry, how long are the gaps between two pumps, how
+// long does one read of the streamed music block. Since the last Ps2AudioStatsReset (panel switched on).
+u32 g_Ps2AudUnder = 0;           // pumps that found the queue empty: the music had a gap
+int g_Ps2AudQMin = 0x7fffffff;   // smallest queue length seen at the start of a pump, in bytes
+u32 g_Ps2AudGapMaxMs = 0;        // longest time between two pumps
+u32 g_Ps2AudBgmMaxUs = 0;        // longest single read of the streamed music
+void Ps2AudioStatsReset()
+{
+    g_Ps2AudUnder = 0;
+    g_Ps2AudQMin = 0x7fffffff;
+    g_Ps2AudGapMaxMs = 0;
+    g_Ps2AudBgmMaxUs = 0;
+}
 #endif
 
 namespace
@@ -72,10 +85,21 @@ ma_uint64 ReadSound(ma_sound *s, float *out, ma_uint64 frames)
     const ma_data_source_vtable *vt = ((ma_data_source_base *)s->ds)->vtable;
     static uint8_t raw[kChunk * 8];
     ma_uint64 got = 0;
+#ifdef TH07_PS2_AUDIO_PROFILE
+    const u64 readStart = GetTimerSystemTime();
+#endif
     {
         PS2_AUD_TIME(vt->onRead == BufRead ? PS2_AUD_SFX : PS2_AUD_BGM);
         vt->onRead(s->ds, raw, frames, &got);
     }
+#ifdef TH07_PS2_AUDIO_PROFILE
+    if (vt->onRead != BufRead)
+    {
+        const u32 us = (u32)((GetTimerSystemTime() - readStart) * 1000000 / kBUSCLK);
+        if (us > g_Ps2AudBgmMaxUs)
+            g_Ps2AudBgmMaxUs = us;
+    }
+#endif
     for (ma_uint64 i = 0; i < got; i++)
     {
         float l, r;
@@ -498,6 +522,24 @@ void ps2audio_pump()
 {
     if (!g_dev)
         return;
+#ifdef TH07_PS2_AUDIO_PROFILE
+    {
+        static u64 s_last = 0;
+        const u64 now = GetTimerSystemTime();
+        if (s_last)
+        {
+            const u32 ms = (u32)((now - s_last) * 1000 / kBUSCLK);
+            if (ms > g_Ps2AudGapMaxMs)
+                g_Ps2AudGapMaxMs = ms;
+        }
+        s_last = now;
+        const int q = audsrv_queued();
+        if (q < g_Ps2AudQMin)
+            g_Ps2AudQMin = q;
+        if (q == 0)
+            g_Ps2AudUnder++;
+    }
+#endif
     static int16_t out[kChunk * 2];
     // Called once per rendered frame from GameWindow::Render. Top up the audsrv queue with at most 6 chunks so a slow
     // frame cannot stall in the mixer; if the queue is full nothing is mixed at all.
