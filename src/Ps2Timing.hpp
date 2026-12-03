@@ -84,18 +84,18 @@ struct Ps2LoadTimer
 };
 #define PS2_LOAD_TIME(part) Ps2LoadTimer ps2LoadTimer_##part(part)
 
-// The three longest named spans (one per name, the longest call of each) since the panel was switched on. Used to
+// The six longest named spans (one per name, the longest call of each) since the panel was switched on. Used to
 // find which step of a scene change blocks the main thread. Bus clock ticks. Spans nest, so a span can contain others.
 struct Ps2SpanStat
 {
     const char *name;
     u64 ticks;
 };
-extern Ps2SpanStat g_Ps2Spans[3];
+extern Ps2SpanStat g_Ps2Spans[6];
 inline void Ps2SpanRecord(const char *name, u64 ticks)
 {
     int weakest = 0;
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 6; i++)
     {
         if (g_Ps2Spans[i].name == name)
         {

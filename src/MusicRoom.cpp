@@ -8,6 +8,21 @@
 #include "FileSystem.hpp"
 #include "SoundPlayer.hpp"
 #include "Supervisor.hpp"
+#ifdef __PS2__
+#include "Ps2Timing.hpp"
+#ifndef TH07_PS2_NO_LOAD_PUMP
+#include "ps2audio.hpp"
+// Opening the music room draws one text texture per track title, which blocked the main thread for about 3.8 s
+// (measured: "reg MusicRoom" on the R3 panel) while the audio queue ran dry. The audio is topped up between the
+// titles; what is drawn is the same. TH07_PS2_NO_LOAD_PUMP removes this.
+#define PS2_MUSIC_PUMP() ps2audio_pump()
+#endif
+#else
+#define PS2_SPAN(n)
+#endif
+#ifndef PS2_MUSIC_PUMP
+#define PS2_MUSIC_PUMP() ((void)0)
+#endif
 
 ZunResult MusicRoom::CheckInputEnable()
 {
@@ -223,13 +238,19 @@ ZunResult MusicRoom::AddedCallback(MusicRoom *arg)
     char *curChar;
     i32 lineIdx;
     i32 offset;
-    if (g_AnmManager->LoadSurface(0, "data/result/music.jpg") != ZUN_SUCCESS)
     {
-        return ZUN_ERROR;
+        PS2_SPAN("mus jpg");
+        if (g_AnmManager->LoadSurface(0, "data/result/music.jpg") != ZUN_SUCCESS)
+        {
+            return ZUN_ERROR;
+        }
     }
-    if (g_AnmManager->LoadAnms(ANM_FILE_MUSIC, "data/music00.anm", ANM_OFFSET_MUSIC) != ZUN_SUCCESS)
     {
-        return ZUN_ERROR;
+        PS2_SPAN("mus anm");
+        if (g_AnmManager->LoadAnms(ANM_FILE_MUSIC, "data/music00.anm", ANM_OFFSET_MUSIC) != ZUN_SUCCESS)
+        {
+            return ZUN_ERROR;
+        }
     }
 
     g_AnmManager->SetAnmIdxAndExecuteScript(&arg->vm[0], ANM_SCRIPT_MUSIC);
@@ -323,9 +344,12 @@ ZunResult MusicRoom::AddedCallback(MusicRoom *arg)
         }
     }
 LAB_0043b195:
+    PS2_MUSIC_PUMP();
     arg->numDescriptors = offset + 1;
     for (offset = 0; offset < arg->numDescriptors; offset++)
     {
+        PS2_SPAN("mus title");
+        PS2_MUSIC_PUMP();
         g_AnmManager->SetAnmIdxAndExecuteScript(&arg->titleSprites[offset],
                                                 offset + ANM_SCRIPT_MUSIC_TITLE);
         AnmManager::DrawVmTextFmt(g_AnmManager, arg->titleSprites + offset, 0xc0e0ff, 0x302080,
@@ -337,6 +361,8 @@ LAB_0043b195:
     }
     for (offset = 0; offset < ARRAY_SIZE_SIGNED(arg->descriptionSprites); offset++)
     {
+        PS2_SPAN("mus desc");
+        PS2_MUSIC_PUMP();
         g_AnmManager->SetAnmIdxAndExecuteScript(&arg->descriptionSprites[offset],
                                                 offset + ANM_SCRIPT_TEXT_MUSIC_DESC);
         memset(lineCharBuffer, 0, sizeof(lineCharBuffer));

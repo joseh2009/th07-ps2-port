@@ -109,7 +109,7 @@ struct Ps2DiagTop
 Ps2Stall g_Ps2Stall[2];
 #ifdef TH07_PS2_AUDIO_PROFILE
 u64 g_Ps2LoadTicks[PS2_LOAD_COUNT];
-Ps2SpanStat g_Ps2Spans[3];
+Ps2SpanStat g_Ps2Spans[6];
 #endif
 static Ps2DiagTop g_Ps2DiagCalcTop[6];
 static Ps2DiagTop g_Ps2DiagDrawTop[6];
@@ -1090,7 +1090,8 @@ LAB_00439350:
 #ifdef TH07_PS2_AUDIO_PROFILE
                 for (u64 &t : g_Ps2LoadTicks)
                     t = 0;
-                g_Ps2Spans[0] = g_Ps2Spans[1] = g_Ps2Spans[2] = Ps2SpanStat{nullptr, 0};
+                for (Ps2SpanStat &sp : g_Ps2Spans)
+                    sp = Ps2SpanStat{nullptr, 0};
 #endif
                 Ps2AudioStatsReset(); // the audio numbers count from the moment the panel is switched on (or off)
 #endif
@@ -1170,8 +1171,9 @@ LAB_00439350:
                     sprintf(s_Diag[29], "LOAD conv %.0f anm %.0f ms", (f64)g_Ps2LoadTicks[PS2_LOAD_CONV] * ld,
                             (f64)g_Ps2LoadTicks[PS2_LOAD_ANM] * ld);
                     for (int k = 0; k < 3; k++)
-                        sprintf(s_Diag[30 + k], "SPAN %.22s %.0f ms", g_Ps2Spans[k].name ? g_Ps2Spans[k].name : "-",
-                                (f64)g_Ps2Spans[k].ticks * ld);
+                        sprintf(s_Diag[30 + k], "%.13s %.0f  %.13s %.0f", g_Ps2Spans[2 * k].name ? g_Ps2Spans[2 * k].name : "-",
+                                (f64)g_Ps2Spans[2 * k].ticks * ld, g_Ps2Spans[2 * k + 1].name ? g_Ps2Spans[2 * k + 1].name : "-",
+                                (f64)g_Ps2Spans[2 * k + 1].ticks * ld);
                 }
 #endif
                 sprintf(s_Diag[13], "DRAW callbacks (address, ms/frame):");
