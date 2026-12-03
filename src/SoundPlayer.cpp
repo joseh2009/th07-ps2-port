@@ -305,6 +305,13 @@ static void InitBgmData(ThBgmDataSource *pBgm, ThBgmFormat *pFmt)
 // hitch heard when a track is changed or left. Printed to the console as "bgm <step>: N ms". Removed by
 // TH07_PS2_NO_BGM_TIMING.
 #include <SDL2/SDL_timer.h>
+#include "Ps2Timing.hpp"
+#ifdef TH07_PS2_AUDIO_PROFILE
+// the same step also goes to the R3 panel (the console lines were never seen in the log); ms -> bus clock ticks
+#define PS2_SPAN_RECORD_MS(n, ms) Ps2SpanRecord((n), (u64)(ms) * (u64)kBUSCLK / 1000u)
+#else
+#define PS2_SPAN_RECORD_MS(n, ms) ((void)0)
+#endif
 struct BgmStepTimer
 {
     const char *name;
@@ -312,6 +319,7 @@ struct BgmStepTimer
     explicit BgmStepTimer(const char *n) : name(n), start(SDL_GetTicks64()) {}
     ~BgmStepTimer()
     {
+        PS2_SPAN_RECORD_MS(name, (unsigned)(SDL_GetTicks64() - start));
         printf("bgm %s: %u ms\n", name, (unsigned)(SDL_GetTicks64() - start));
         fflush(stdout); // the lines were not seen in the console log: do not leave them in a stdio buffer
     }

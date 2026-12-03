@@ -83,9 +83,49 @@ struct Ps2LoadTimer
     ~Ps2LoadTimer() { g_Ps2LoadTicks[part] += GetTimerSystemTime() - start; }
 };
 #define PS2_LOAD_TIME(part) Ps2LoadTimer ps2LoadTimer_##part(part)
+
+// The three longest named spans (one per name, the longest call of each) since the panel was switched on. Used to
+// find which step of a scene change blocks the main thread. Bus clock ticks. Spans nest, so a span can contain others.
+struct Ps2SpanStat
+{
+    const char *name;
+    u64 ticks;
+};
+extern Ps2SpanStat g_Ps2Spans[3];
+inline void Ps2SpanRecord(const char *name, u64 ticks)
+{
+    int weakest = 0;
+    for (int i = 0; i < 3; i++)
+    {
+        if (g_Ps2Spans[i].name == name)
+        {
+            if (ticks > g_Ps2Spans[i].ticks)
+                g_Ps2Spans[i].ticks = ticks;
+            return;
+        }
+        if (g_Ps2Spans[i].ticks < g_Ps2Spans[weakest].ticks)
+            weakest = i;
+    }
+    if (ticks > g_Ps2Spans[weakest].ticks)
+    {
+        g_Ps2Spans[weakest].name = name;
+        g_Ps2Spans[weakest].ticks = ticks;
+    }
+}
+struct Ps2SpanTimer
+{
+    const char *name;
+    u64 start;
+    explicit Ps2SpanTimer(const char *n) : name(n), start(GetTimerSystemTime()) {}
+    ~Ps2SpanTimer() { Ps2SpanRecord(name, GetTimerSystemTime() - start); }
+};
+#define PS2_SPAN_CAT2(a, b) a##b
+#define PS2_SPAN_CAT(a, b) PS2_SPAN_CAT2(a, b)
+#define PS2_SPAN(n) Ps2SpanTimer PS2_SPAN_CAT(ps2SpanTimer_, __LINE__)(n)
 #else
 #define PS2_AUD_TIME(part)
 #define PS2_LOAD_TIME(part)
+#define PS2_SPAN(n)
 #endif
 
 // Per-callback table for the chains: which callback function took how much time, summed since the last refresh.
@@ -150,6 +190,7 @@ struct Ps2CbTableScope
 #define PS2_TIME(slot)
 #define PS2_AUD_TIME(part)
 #define PS2_LOAD_TIME(part)
+#define PS2_SPAN(n)
 #define PS2_CB_TABLE_SCOPE(t)
 #define CHAIN_CALL(cb, arg) (cb)(arg)
 #endif

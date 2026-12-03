@@ -1,4 +1,5 @@
 #include "MainMenu.hpp"
+#include "Ps2Timing.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -2321,6 +2322,7 @@ u32 MainMenu::OnDraw(MainMenu *arg)
 
 ZunResult MainMenu::ActualAddedCallback()
 {
+    PS2_SPAN("menu AddedCallback");
     i32 i;
     ZunRect fadeOutRect;
     ZunColor fadeOutColor;
@@ -2343,11 +2345,14 @@ ZunResult MainMenu::ActualAddedCallback()
     {
         g_GameManager.replay = 0;
     }
-    scoreDat = ResultScreen::OpenScore("score.dat");
-    ResultScreen::ParseClrd(scoreDat, g_GameManager.clrd);
-    ResultScreen::ParsePscr(scoreDat, &g_GameManager.pscr[0][0][0]);
-    ResultScreen::ParseCatk(scoreDat, g_GameManager.catk);
-    ResultScreen::ReleaseScoreDat(scoreDat);
+    {
+        PS2_SPAN("menu score.dat");
+        scoreDat = ResultScreen::OpenScore("score.dat");
+        ResultScreen::ParseClrd(scoreDat, g_GameManager.clrd);
+        ResultScreen::ParsePscr(scoreDat, &g_GameManager.pscr[0][0][0]);
+        ResultScreen::ParseCatk(scoreDat, g_GameManager.catk);
+        ResultScreen::ReleaseScoreDat(scoreDat);
+    }
     if (g_GameManager.plst.gameHours < 7)
     {
         g_GameManager.maxRetries = 3;
@@ -2438,17 +2443,22 @@ ZunResult MainMenu::ActualAddedCallback()
     g_GameManager.practice = 0;
     if (g_Supervisor.prevState != SUPERVISOR_STATE_INIT)
     {
+        PS2_SPAN("menu LoadingSprite");
         GameManager::DrawLoadingSprite();
     }
-    if (g_AnmManager->LoadAnms(ANM_FILE_TITLE, "data/title01.anm", ANM_OFFSET_TITLE) != ZUN_SUCCESS)
     {
-        return ZUN_ERROR;
+        PS2_SPAN("menu title01.anm");
+        if (g_AnmManager->LoadAnms(ANM_FILE_TITLE, "data/title01.anm", ANM_OFFSET_TITLE) != ZUN_SUCCESS)
+        {
+            return ZUN_ERROR;
+        }
     }
 
     if (!g_GameManager.demo)
     {
         if (g_Supervisor.prevState != SUPERVISOR_STATE_RESULTSCREEN)
         {
+            PS2_SPAN("menu LoadAudio");
             g_Supervisor.LoadAudio(8, "bgm/th07_01.mid");
         }
         if (g_Supervisor.lastTotalPlayTimeUpdate == 0)

@@ -109,6 +109,7 @@ struct Ps2DiagTop
 Ps2Stall g_Ps2Stall[2];
 #ifdef TH07_PS2_AUDIO_PROFILE
 u64 g_Ps2LoadTicks[PS2_LOAD_COUNT];
+Ps2SpanStat g_Ps2Spans[3];
 #endif
 static Ps2DiagTop g_Ps2DiagCalcTop[6];
 static Ps2DiagTop g_Ps2DiagDrawTop[6];
@@ -390,6 +391,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
     }
     if (arg->wantedState != arg->curState)
     {
+        PS2_SPAN("scene change total");
         arg->prevState = arg->wantedState;
         Supervisor::DebugPrint("scene %d -> %d\n", arg->wantedState, arg->curState);
         switch (arg->wantedState)
@@ -453,7 +455,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                 }
                 break;
             case SUPERVISOR_STATE_ENDING:
-                GameManager::CutChain();
+                { PS2_SPAN("CutChain"); GameManager::CutChain(); }
                 if (Ending::RegisterChain() != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
@@ -477,20 +479,20 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
             case SUPERVISOR_STATE_EXIT:
                 return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
             case SUPERVISOR_STATE_MAINMENU:
-                GameManager::CutChain();
+                { PS2_SPAN("CutChain"); GameManager::CutChain(); }
                 arg->curState = SUPERVISOR_STATE_INIT;
-                ReplayManager::SaveReplay(NULL, NULL);
+                { PS2_SPAN("SaveReplay"); ReplayManager::SaveReplay(NULL, NULL); }
                 goto CASE_SUPERVISOR_STATE_INIT;
                 break;
             case SUPERVISOR_STATE_RESULTSCREEN_FROM_GAME:
-                GameManager::CutChain();
+                { PS2_SPAN("CutChain"); GameManager::CutChain(); }
                 if (ResultScreen::RegisterChain(1) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
                 }
                 break;
             case SUPERVISOR_STATE_RESTART_FROM_BEGINNING:
-                GameManager::CutChain();
+                { PS2_SPAN("CutChain"); GameManager::CutChain(); }
                 if (!g_GameManager.practice && g_GameManager.difficulty < 4)
                 {
                     g_GameManager.currentStage = DUMMYSTAGE;
@@ -499,7 +501,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                 {
                     g_GameManager.currentStage--;
                 }
-                ReplayManager::SaveReplay(NULL, NULL);
+                { PS2_SPAN("SaveReplay"); ReplayManager::SaveReplay(NULL, NULL); }
                 if (GameManager::RegisterChain() != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
@@ -508,7 +510,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                 break;
             case SUPERVISOR_STATE_RESTART_STAGE:
                 g_Supervisor.curState = SUPERVISOR_STATE_NEXT_STAGE;
-                GameManager::CutChain();
+                { PS2_SPAN("CutChain"); GameManager::CutChain(); }
                 g_GameManager.currentStage--;
                 if (GameManager::RegisterChain() != ZUN_SUCCESS)
                 {
@@ -522,7 +524,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                 // assignment literally right after makes it the exact same as
                 // SUPERVISOR_STATE_NEXT_STAGE for all intents and purposes.
                 g_Supervisor.curState = SUPERVISOR_STATE_NEXT_STAGE;
-                GameManager::CutChain();
+                { PS2_SPAN("CutChain"); GameManager::CutChain(); }
                 if (GameManager::RegisterChain() != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
@@ -530,7 +532,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                 arg->curState = SUPERVISOR_STATE_GAMEMANAGER;
                 break;
             case SUPERVISOR_STATE_NEXT_STAGE:
-                GameManager::CutChain();
+                { PS2_SPAN("CutChain"); GameManager::CutChain(); }
                 if (GameManager::RegisterChain() != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
@@ -538,9 +540,9 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                 arg->curState = SUPERVISOR_STATE_GAMEMANAGER;
                 break;
             case SUPERVISOR_STATE_REPLAY_END:
-                GameManager::CutChain();
+                { PS2_SPAN("CutChain"); GameManager::CutChain(); }
                 arg->curState = SUPERVISOR_STATE_INIT;
-                ReplayManager::SaveReplay(NULL, NULL);
+                { PS2_SPAN("SaveReplay"); ReplayManager::SaveReplay(NULL, NULL); }
                 arg->curState = SUPERVISOR_STATE_MAINMENU;
                 if (MainMenu::RegisterChain() != ZUN_SUCCESS)
                 {
@@ -553,7 +555,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                     g_GameManager.plst.playDataByDifficulty[g_GameManager.difficulty]
                         .noContinueClearCount +
                     1;
-                GameManager::CutChain();
+                { PS2_SPAN("CutChain"); GameManager::CutChain(); }
                 if (Ending::RegisterChain() != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
@@ -565,11 +567,11 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
             switch (arg->curState)
             {
             case SUPERVISOR_STATE_EXIT:
-                ReplayManager::SaveReplay(NULL, NULL);
+                { PS2_SPAN("SaveReplay"); ReplayManager::SaveReplay(NULL, NULL); }
                 return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
             case SUPERVISOR_STATE_MAINMENU:
                 arg->curState = SUPERVISOR_STATE_INIT;
-                ReplayManager::SaveReplay(NULL, NULL);
+                { PS2_SPAN("SaveReplay"); ReplayManager::SaveReplay(NULL, NULL); }
                 goto CASE_SUPERVISOR_STATE_INIT;
             }
             break;
@@ -862,7 +864,7 @@ ZunResult Supervisor::DeletedCallback(Supervisor *arg)
         delete arg->midiOutput;
         arg->midiOutput = NULL;
     }
-    ReplayManager::SaveReplay(NULL, NULL);
+    { PS2_SPAN("SaveReplay"); ReplayManager::SaveReplay(NULL, NULL); }
     TextHelper::ReleaseTextBuffer();
     if (arg->controller)
     {
@@ -1086,6 +1088,7 @@ LAB_00439350:
 #ifdef TH07_PS2_AUDIO_PROFILE
                 for (u64 &t : g_Ps2LoadTicks)
                     t = 0;
+                g_Ps2Spans[0] = g_Ps2Spans[1] = g_Ps2Spans[2] = Ps2SpanStat{nullptr, 0};
 #endif
                 Ps2AudioStatsReset(); // the audio numbers count from the moment the panel is switched on (or off)
 #endif
@@ -1097,9 +1100,9 @@ LAB_00439350:
 #endif
         if (g_Ps2DiagOn)
         {
-            static char s_Diag[30][100];
+            static char s_Diag[33][100];
 #ifdef TH07_PS2_AUDIO_PROFILE
-            const int diagLines = 30;
+            const int diagLines = 33;
 #else
             const int diagLines = 21;
 #endif
@@ -1164,6 +1167,9 @@ LAB_00439350:
                             (f64)g_Ps2LoadTicks[PS2_LOAD_LZSS] * ld, (f64)g_Ps2LoadTicks[PS2_LOAD_JPG] * ld);
                     sprintf(s_Diag[29], "LOAD conv %.0f anm %.0f ms", (f64)g_Ps2LoadTicks[PS2_LOAD_CONV] * ld,
                             (f64)g_Ps2LoadTicks[PS2_LOAD_ANM] * ld);
+                    for (int k = 0; k < 3; k++)
+                        sprintf(s_Diag[30 + k], "SPAN %.22s %.0f ms", g_Ps2Spans[k].name ? g_Ps2Spans[k].name : "-",
+                                (f64)g_Ps2Spans[k].ticks * ld);
                 }
 #endif
                 sprintf(s_Diag[13], "DRAW callbacks (address, ms/frame):");

@@ -8,6 +8,7 @@ void Ps2HeapLog(const char *where);
 #include "GameErrorContext.hpp"
 #include "Supervisor.hpp"
 #include "pbg4/Pbg4Archive.hpp"
+#include "Ps2Timing.hpp"
 
 u32 g_LastFileSize;
 
@@ -73,6 +74,7 @@ u8 *FileSystem::OpenFile(const char *filepath, i32 isExternalResource)
         }
     }
     Supervisor::DebugPrint("%s Load ... \n", filepath);
+    PS2_SPAN("file read ext");
     file = fopen(filepath, "rb");
     if (!file)
     {
@@ -118,6 +120,7 @@ i32 FileSystem::WriteDataToFile(const char *filename, const void *out, u32 bytes
     FILE *file;
     u32 bytesWritten;
 
+    PS2_SPAN("file write");
     file = fopen(filename, "wb");
     if (!file)
     {
