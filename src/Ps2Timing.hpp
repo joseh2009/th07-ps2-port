@@ -62,8 +62,30 @@ struct Ps2AudTimer
     ~Ps2AudTimer() { g_Ps2AudTicks[part] += GetTimerSystemTime() - start; }
 };
 #define PS2_AUD_TIME(part) Ps2AudTimer ps2AudTimer_(part)
+
+// Where a scene change spends its time (measured on console: one Supervisor::OnUpdate call of 3.6 s). Totals since the
+// panel was switched on, in bus clock ticks.
+enum Ps2LoadPart
+{
+    PS2_LOAD_FILE, // opening, seeking and reading the compressed entry from th07.dat
+    PS2_LOAD_LZSS, // LZSS decompression
+    PS2_LOAD_JPG,  // IMG_Load_RW (JPG decode)
+    PS2_LOAD_CONV, // SDL_ConvertSurfaceFormat of the decoded JPG
+    PS2_LOAD_ANM,  // AnmManager::LoadAnm (sprites, texture creation and upload)
+    PS2_LOAD_COUNT
+};
+extern u64 g_Ps2LoadTicks[PS2_LOAD_COUNT];
+struct Ps2LoadTimer
+{
+    Ps2LoadPart part;
+    u64 start;
+    explicit Ps2LoadTimer(Ps2LoadPart p) : part(p), start(GetTimerSystemTime()) {}
+    ~Ps2LoadTimer() { g_Ps2LoadTicks[part] += GetTimerSystemTime() - start; }
+};
+#define PS2_LOAD_TIME(part) Ps2LoadTimer ps2LoadTimer_##part(part)
 #else
 #define PS2_AUD_TIME(part)
+#define PS2_LOAD_TIME(part)
 #endif
 
 // Per-callback table for the chains: which callback function took how much time, summed since the last refresh.
@@ -127,6 +149,7 @@ struct Ps2CbTableScope
 #else
 #define PS2_TIME(slot)
 #define PS2_AUD_TIME(part)
+#define PS2_LOAD_TIME(part)
 #define PS2_CB_TABLE_SCOPE(t)
 #define CHAIN_CALL(cb, arg) (cb)(arg)
 #endif

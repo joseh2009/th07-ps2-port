@@ -107,6 +107,9 @@ struct Ps2DiagTop
     f64 ms;
 };
 Ps2Stall g_Ps2Stall[2];
+#ifdef TH07_PS2_AUDIO_PROFILE
+u64 g_Ps2LoadTicks[PS2_LOAD_COUNT];
+#endif
 static Ps2DiagTop g_Ps2DiagCalcTop[6];
 static Ps2DiagTop g_Ps2DiagDrawTop[6];
 
@@ -1080,6 +1083,10 @@ LAB_00439350:
                 g_Ps2DiagOn = !g_Ps2DiagOn;
 #ifdef TH07_PS2_AUDIO_PROFILE
                 g_Ps2Stall[0] = g_Ps2Stall[1] = Ps2Stall{nullptr, 0};
+#ifdef TH07_PS2_AUDIO_PROFILE
+                for (u64 &t : g_Ps2LoadTicks)
+                    t = 0;
+#endif
                 Ps2AudioStatsReset(); // the audio numbers count from the moment the panel is switched on (or off)
 #endif
             }
@@ -1090,9 +1097,9 @@ LAB_00439350:
 #endif
         if (g_Ps2DiagOn)
         {
-            static char s_Diag[28][100];
+            static char s_Diag[30][100];
 #ifdef TH07_PS2_AUDIO_PROFILE
-            const int diagLines = 28;
+            const int diagLines = 30;
 #else
             const int diagLines = 21;
 #endif
@@ -1152,6 +1159,11 @@ LAB_00439350:
                             (f64)g_Ps2Stall[0].ticks * msTick);
                     sprintf(s_Diag[27], "LONGEST draw %08lX %.0f ms", (unsigned long)(uintptr_t)g_Ps2Stall[1].fn,
                             (f64)g_Ps2Stall[1].ticks * msTick);
+                    const f64 ld = 1000.0 / (f64)kBUSCLK;
+                    sprintf(s_Diag[28], "LOAD file %.0f lzss %.0f jpg %.0f ms", (f64)g_Ps2LoadTicks[PS2_LOAD_FILE] * ld,
+                            (f64)g_Ps2LoadTicks[PS2_LOAD_LZSS] * ld, (f64)g_Ps2LoadTicks[PS2_LOAD_JPG] * ld);
+                    sprintf(s_Diag[29], "LOAD conv %.0f anm %.0f ms", (f64)g_Ps2LoadTicks[PS2_LOAD_CONV] * ld,
+                            (f64)g_Ps2LoadTicks[PS2_LOAD_ANM] * ld);
                 }
 #endif
                 sprintf(s_Diag[13], "DRAW callbacks (address, ms/frame):");

@@ -21,6 +21,11 @@ void Ps2SetNextTexture16(bool on);       // PS2GS.cpp
 #include "ZunMath.hpp"
 #include "graphics/ZunGraphics.hpp"
 #include "utils.hpp"
+#ifdef __PS2__
+#include "Ps2Timing.hpp"
+#else
+#define PS2_LOAD_TIME(part)
+#endif
 
 #if defined(__PS2__) && !defined(TH07_PS2_NO_LOAD_PUMP)
 #include "ps2audio.hpp"
@@ -594,7 +599,10 @@ i32 AnmManager::LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset)
     }
     while (true)
     {
-        res = LoadAnm(anmIdx, entry, spriteIdxOffset, ownsMemory);
+        {
+            PS2_LOAD_TIME(PS2_LOAD_ANM);
+            res = LoadAnm(anmIdx, entry, spriteIdxOffset, ownsMemory);
+        }
         PS2_LOAD_PUMP();
         if (res < 0)
         {
@@ -2504,7 +2512,11 @@ ZunResult AnmManager::LoadSurface(i32 surfaceIdx, const char *path)
 #if defined(__PS2__) && !defined(TH07_PS2_NO_LOAD_PUMP)
     rw = Ps2PumpRWops(rw);
 #endif
-    SDL_Surface *surf = IMG_Load_RW(rw, 1);
+    SDL_Surface *surf;
+    {
+        PS2_LOAD_TIME(PS2_LOAD_JPG);
+        surf = IMG_Load_RW(rw, 1);
+    }
     free(data);
     PS2_LOAD_PUMP();
 
@@ -2513,15 +2525,21 @@ ZunResult AnmManager::LoadSurface(i32 surfaceIdx, const char *path)
         return ZUN_ERROR;
     }
 
-    this->surfaces[surfaceIdx] = SDL_ConvertSurfaceFormat(surf, SDL_PIXELFORMAT_RGBA32, 0);
+    {
+        PS2_LOAD_TIME(PS2_LOAD_CONV);
+        this->surfaces[surfaceIdx] = SDL_ConvertSurfaceFormat(surf, SDL_PIXELFORMAT_RGBA32, 0);
+    }
     SDL_FreeSurface(surf);
     PS2_LOAD_PUMP();
 
     this->surfaceSourceInfo[surfaceIdx].width = this->surfaces[surfaceIdx]->w;
     this->surfaceSourceInfo[surfaceIdx].height = this->surfaces[surfaceIdx]->h;
 
-    this->surfacesBis[surfaceIdx] =
-        SDL_ConvertSurfaceFormat(this->surfaces[surfaceIdx], SDL_PIXELFORMAT_RGBA32, 0);
+    {
+        PS2_LOAD_TIME(PS2_LOAD_CONV);
+        this->surfacesBis[surfaceIdx] =
+            SDL_ConvertSurfaceFormat(this->surfaces[surfaceIdx], SDL_PIXELFORMAT_RGBA32, 0);
+    }
 
     return ZUN_SUCCESS;
 }
