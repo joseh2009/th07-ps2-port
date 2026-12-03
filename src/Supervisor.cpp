@@ -391,9 +391,11 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
     }
     if (arg->wantedState != arg->curState)
     {
-        PS2_SPAN("scene change total");
         arg->prevState = arg->wantedState;
-        Supervisor::DebugPrint("scene %d -> %d\n", arg->wantedState, arg->curState);
+        {
+            PS2_SPAN("DebugPrint scene");
+            Supervisor::DebugPrint("scene %d -> %d\n", arg->wantedState, arg->curState);
+        }
         switch (arg->wantedState)
         {
         case SUPERVISOR_STATE_INIT:
@@ -404,7 +406,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
             if (Ps2StartDemoReplay())
             {
                 arg->curState = SUPERVISOR_STATE_GAMEMANAGER;
-                if (GameManager::RegisterChain() != ZUN_SUCCESS)
+                if (({ PS2_SPAN("reg GameManager"); GameManager::RegisterChain(); }) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
                 }
@@ -416,14 +418,14 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
             g_GameManager.shotType = 0;
             g_GameManager.currentStage = 0;
             arg->curState = SUPERVISOR_STATE_GAMEMANAGER;
-            if (GameManager::RegisterChain() != ZUN_SUCCESS)
+            if (({ PS2_SPAN("reg GameManager"); GameManager::RegisterChain(); }) != ZUN_SUCCESS)
             {
                 return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
             }
             break;
 #else
             arg->curState = SUPERVISOR_STATE_MAINMENU;
-            if (MainMenu::RegisterChain() != ZUN_SUCCESS)
+            if (({ PS2_SPAN("reg MainMenu"); MainMenu::RegisterChain(); }) != ZUN_SUCCESS)
             {
                 return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
             }
@@ -435,7 +437,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
             case SUPERVISOR_STATE_EXIT:
                 return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
             case SUPERVISOR_STATE_GAMEMANAGER:
-                if (GameManager::RegisterChain() != ZUN_SUCCESS)
+                if (({ PS2_SPAN("reg GameManager"); GameManager::RegisterChain(); }) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
                 }
@@ -443,20 +445,20 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
             case SUPERVISOR_STATE_EXIT_ERROR:
                 return CHAIN_CALLBACK_RESULT_EXIT_GAME_ERROR;
             case SUPERVISOR_STATE_RESULTSCREEN:
-                if (ResultScreen::RegisterChain(0) != ZUN_SUCCESS)
+                if (({ PS2_SPAN("reg ResultScreen"); ResultScreen::RegisterChain(0); }) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
                 }
                 break;
             case SUPERVISOR_STATE_MUSICROOM:
-                if (MusicRoom::RegisterChain() != ZUN_SUCCESS)
+                if (({ PS2_SPAN("reg MusicRoom"); MusicRoom::RegisterChain(); }) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
                 }
                 break;
             case SUPERVISOR_STATE_ENDING:
                 { PS2_SPAN("CutChain"); GameManager::CutChain(); }
-                if (Ending::RegisterChain() != ZUN_SUCCESS)
+                if (({ PS2_SPAN("reg Ending"); Ending::RegisterChain(); }) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
                 }
@@ -486,7 +488,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                 break;
             case SUPERVISOR_STATE_RESULTSCREEN_FROM_GAME:
                 { PS2_SPAN("CutChain"); GameManager::CutChain(); }
-                if (ResultScreen::RegisterChain(1) != ZUN_SUCCESS)
+                if (({ PS2_SPAN("reg ResultScreen"); ResultScreen::RegisterChain(1); }) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
                 }
@@ -502,7 +504,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                     g_GameManager.currentStage--;
                 }
                 { PS2_SPAN("SaveReplay"); ReplayManager::SaveReplay(NULL, NULL); }
-                if (GameManager::RegisterChain() != ZUN_SUCCESS)
+                if (({ PS2_SPAN("reg GameManager"); GameManager::RegisterChain(); }) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
                 }
@@ -512,7 +514,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                 g_Supervisor.curState = SUPERVISOR_STATE_NEXT_STAGE;
                 { PS2_SPAN("CutChain"); GameManager::CutChain(); }
                 g_GameManager.currentStage--;
-                if (GameManager::RegisterChain() != ZUN_SUCCESS)
+                if (({ PS2_SPAN("reg GameManager"); GameManager::RegisterChain(); }) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
                 }
@@ -525,7 +527,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                 // SUPERVISOR_STATE_NEXT_STAGE for all intents and purposes.
                 g_Supervisor.curState = SUPERVISOR_STATE_NEXT_STAGE;
                 { PS2_SPAN("CutChain"); GameManager::CutChain(); }
-                if (GameManager::RegisterChain() != ZUN_SUCCESS)
+                if (({ PS2_SPAN("reg GameManager"); GameManager::RegisterChain(); }) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
                 }
@@ -533,7 +535,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                 break;
             case SUPERVISOR_STATE_NEXT_STAGE:
                 { PS2_SPAN("CutChain"); GameManager::CutChain(); }
-                if (GameManager::RegisterChain() != ZUN_SUCCESS)
+                if (({ PS2_SPAN("reg GameManager"); GameManager::RegisterChain(); }) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
                 }
@@ -544,7 +546,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                 arg->curState = SUPERVISOR_STATE_INIT;
                 { PS2_SPAN("SaveReplay"); ReplayManager::SaveReplay(NULL, NULL); }
                 arg->curState = SUPERVISOR_STATE_MAINMENU;
-                if (MainMenu::RegisterChain() != ZUN_SUCCESS)
+                if (({ PS2_SPAN("reg MainMenu"); MainMenu::RegisterChain(); }) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
                 }
@@ -556,7 +558,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                         .noContinueClearCount +
                     1;
                 { PS2_SPAN("CutChain"); GameManager::CutChain(); }
-                if (Ending::RegisterChain() != ZUN_SUCCESS)
+                if (({ PS2_SPAN("reg Ending"); Ending::RegisterChain(); }) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
                 }
@@ -594,7 +596,7 @@ u32 Supervisor::OnUpdate(Supervisor *arg)
                 arg->curState = SUPERVISOR_STATE_INIT;
                 goto CASE_SUPERVISOR_STATE_INIT;
             case SUPERVISOR_STATE_RESULTSCREEN_FROM_GAME:
-                if (ResultScreen::RegisterChain(1) != ZUN_SUCCESS)
+                if (({ PS2_SPAN("reg ResultScreen"); ResultScreen::RegisterChain(1); }) != ZUN_SUCCESS)
                 {
                     return CHAIN_CALLBACK_RESULT_EXIT_GAME_SUCCESS;
                 }
