@@ -202,11 +202,17 @@ bool TextHelper::CopyTextToTexture(i32 yPos, i32 spriteWidth, i32 spriteHeight, 
     dstRect.w = spriteWidth;
     dstRect.h = fontWidth;
 
-    SDL_SoftStretchLinear(this->buffer, &srcRect, outSurface, &dstRect);
+    {
+        PS2_SPAN("text stretch");
+        SDL_SoftStretchLinear(this->buffer, &srcRect, outSurface, &dstRect);
+    }
 
-    g_Supervisor.gfxDevice->BindTexture(outTexture);
-    g_Supervisor.gfxDevice->SetTextureSubImage(0, yPos, outSurface->w, fontWidth,
-                                               outSurface->pixels);
+    {
+        PS2_SPAN("text subimage");
+        g_Supervisor.gfxDevice->BindTexture(outTexture);
+        g_Supervisor.gfxDevice->SetTextureSubImage(0, yPos, outSurface->w, fontWidth,
+                                                   outSurface->pixels);
+    }
     SDL_FreeSurface(outSurface);
     return true;
 }
@@ -264,6 +270,8 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
 
     char *convStr = string;
     bool needsFree = false;
+    {
+        PS2_SPAN("text sjis");
     if (!IsUtf8(string))
     {
 #ifdef __PS2__
@@ -277,6 +285,8 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
             convStr = tmp;
             needsFree = true;
         }
+    }
+
     }
 
     SDL_Color white = {255, 255, 255, 255};
@@ -311,12 +321,17 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
     }
 
     TextHelper textHelper;
-    textHelper.AllocateBuffer(dWidth, dHeight);
+    {
+        PS2_SPAN("text alloc");
+        textHelper.AllocateBuffer(dWidth, dHeight);
+    }
 
     SDL_SetSurfaceBlendMode(textSurf, SDL_BLENDMODE_BLEND);
 
     SDL_SetSurfaceColorMod(textSurf, 0, 0, 0);
     SDL_Rect dstRect;
+    {
+    PS2_SPAN("text blits");
     if (outlineType != 0xffffffff)
     {
         i32 dx[4] = {4, 0, 2, 2};
@@ -344,6 +359,7 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
     SDL_SetSurfaceColorMod(textSurf, r, g, b_col);
     dstRect = {xPos * 2 + 2, 2, textSurf->w, textSurf->h};
     SDL_BlitSurface(textSurf, NULL, textHelper.buffer, &dstRect);
+    }
 
     SDL_FreeSurface(textSurf);
 
