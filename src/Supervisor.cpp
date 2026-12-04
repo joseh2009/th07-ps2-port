@@ -908,6 +908,144 @@ ZunResult Supervisor::RegisterChain()
     return ZUN_SUCCESS;
 }
 
+
+#ifdef TH07_PS2_HYBRID_FPS
+// Test build of the "hybrid FPS" request. Presentation is capped at 30 FPS (the game's own frame skip: the logic keeps
+// running 60 times a second, every 2nd frame is drawn) and the cap can only go down, never up. When the console cannot
+// keep the logic at 60 ticks a second at the 30 FPS setting, the draw rate is lowered (draw every 3rd frame = 20 FPS)
+// so the game speed stays right; it retries the 30 FPS setting after a pause that doubles every time it fails, so it
+// does not flip back and forth. "Interpolation" is only a mode flag with hysteresis (on at >= 52 logic FPS, off at
+// < 48): drawing a state between two logic ticks cannot make a 30 FPS output smoother than the two ticks it
+// already skips, so no interpolated picture is produced (see README-PS2.md). Nothing here touches the logic.
+extern i32 g_FrameCount;
+struct Ps2FpsGov
+{
+    int level = 1;          // frameskipConfig in use: 1 = 30 FPS, 2 = 20 FPS
+    bool interp = false;    // mode flag with hysteresis
+    u32 switches = 0;       // interp mode changes
+    u32 levelChanges = 0;   // frame skip changes
+    f64 present = 0.0;      // presented frames per second over the last window
+    f64 presentMax = 0.0;   // highest value of the above
+    f64 logic = 0.0;        // logic ticks per second over the last window
+    int lowWindows = 0;     // consecutive windows below 55 at level 1
+    int probeWindows = 0;   // windows left to confirm a retry of level 1
+    int settle = 0;         // windows to ignore after a change (they straddle it)
+    f64 retrySec = 8.0;     // pause before the next retry of level 1
+    f64 retryAt = 0.0;      // time of the next retry (seconds)
+    u64 lastCounter = 0;
+    i32 lastFrames = 0;
+    f64 accTime = 0.0;      // the maximum is taken over 2 s: one 0.5 s window is only 15 frames, +-1 frame = +-2 FPS
+    i32 accFrames = 0;
+    int accWindows = 0;
+};
+static Ps2FpsGov g_Ps2Gov;
+
+static void Ps2FpsGovern(f32 logicFps)
+{
+    Ps2FpsGov &g = g_Ps2Gov;
+    const u64 now = SDL_GetPerformanceCounter();
+    const f64 nowSec = (f64)now / (f64)SDL_GetPerformanceFrequency();
+    if (g.lastCounter != 0 && now > g.lastCounter)
+    {
+        const f64 dt = (f64)(now - g.lastCounter) / (f64)SDL_GetPerformanceFrequency();
+        g.present = (f64)(g_FrameCount - g.lastFrames) / dt;
+        g.accTime += dt;
+        g.accFrames += g_FrameCount - g.lastFrames;
+        if (++g.accWindows >= 4)
+        {
+            const f64 rate = (f64)g.accFrames / g.accTime;
+            if (rate > g.presentMax)
+                g.presentMax = rate;
+            g.accTime = 0.0;
+            g.accFrames = 0;
+            g.accWindows = 0;
+        }
+    }
+    g.lastCounter = now;
+    g.lastFrames = g_FrameCount;
+    g.logic = (f64)logicFps;
+
+    // 30 FPS is the ceiling: never allow a frame skip below 1 (the dev menu can still lower it, this puts it back)
+    if ((int)g_Supervisor.cfg.frameskipConfig < 1)
+        g_Supervisor.cfg.frameskipConfig = 1;
+    if (g.level != (int)g_Supervisor.cfg.frameskipConfig && g.settle == 0)
+        g.level = (int)g_Supervisor.cfg.frameskipConfig; // changed from the dev menu: follow it
+
+    // Interpolation mode with hysteresis, from the logic rate the console reaches with the 30 FPS setting. It is
+    // only judged at level 1 and not while a retry is being confirmed or just after a change: at level 2 the rate is
+    // higher because less is drawn, which says nothing about the 30 FPS setting.
+    if (g.level != 1)
+    {
+        if (g.interp)
+        {
+            g.interp = false;
+            g.switches++;
+        }
+    }
+    else if (g.settle == 0 && g.probeWindows == 0 && g.logic >= 10.0) // a scene load is not a speed
+    {
+        if (!g.interp && g.logic >= 52.0)
+        {
+            g.interp = true;
+            g.switches++;
+        }
+        else if (g.interp && g.logic < 48.0)
+        {
+            g.interp = false;
+            g.switches++;
+        }
+    }
+
+    if (g.settle > 0)
+    {
+        g.settle--;
+        return;
+    }
+    // Windows of a scene load (a few logic ticks) are not a measure of the speed of play: ignore them
+    if (g.logic < 10.0)
+        return;
+    if (g.level == 1)
+    {
+        if (g.probeWindows > 0)
+        {
+            // a retry of 30 FPS: it has to hold for 3 s, a miss sends it back at once and doubles the pause
+            if (g.logic < 55.0)
+            {
+                g.level = 2;
+                g.retrySec = g.retrySec < 64.0 ? g.retrySec * 2.0 : 64.0;
+                g.retryAt = nowSec + g.retrySec;
+                g.probeWindows = 0;
+                g.levelChanges++;
+                g.settle = 2;
+                g_Supervisor.cfg.frameskipConfig = 2;
+                return;
+            }
+            if (--g.probeWindows == 0)
+                g.retrySec = 8.0;
+            return;
+        }
+        g.lowWindows = g.logic < 55.0 ? g.lowWindows + 1 : 0;
+        if (g.lowWindows >= 4) // 2 s below 55 ticks a second
+        {
+            g.level = 2;
+            g.lowWindows = 0;
+            g.retryAt = nowSec + g.retrySec;
+            g.levelChanges++;
+            g.settle = 2;
+            g_Supervisor.cfg.frameskipConfig = 2;
+        }
+    }
+    else if (g.level == 2 && nowSec >= g.retryAt)
+    {
+        g.level = 1;
+        g.probeWindows = 6;
+        g.levelChanges++;
+        g.settle = 2;
+        g_Supervisor.cfg.frameskipConfig = 1;
+    }
+}
+#endif
+
 void Supervisor::DrawFpsCounter(i32 param_1)
 {
     ZunVec3 replayFpsCounterPos;
@@ -946,6 +1084,9 @@ void Supervisor::DrawFpsCounter(i32 param_1)
                 // Fields: fps, pad buttons (hex), pad mode (hex). GS ms is left out for now to fit.
                 sprintf(g_FpsCounterBuffer, "%.0f %X m%02X", (f64)fps, g_Ps2PadHeld, g_Ps2PadMode);
                 g_Ps2DiagFps = fps;
+#ifdef TH07_PS2_HYBRID_FPS
+                Ps2FpsGovern(fps);
+#endif
                 g_Ps2DiagGsMs = g_Ps2GsFrames ? (f64)g_Ps2GsMsTotal / (f64)g_Ps2GsFrames : 0.0;
                 {
                     const f64 msPerTick = 1000.0 / (f64)SDL_GetPerformanceFrequency();
@@ -1103,11 +1244,16 @@ LAB_00439350:
 #endif
         if (g_Ps2DiagOn)
         {
-            static char s_Diag[32][100];
+            static char s_Diag[34][100];
 #ifdef TH07_PS2_AUDIO_PROFILE
-            const int diagLines = 32;
+            const int baseLines = 32;
 #else
-            const int diagLines = 21;
+            const int baseLines = 21;
+#endif
+#ifdef TH07_PS2_HYBRID_FPS
+            const int diagLines = baseLines + 2;
+#else
+            const int diagLines = baseLines;
 #endif
             // Up to 24 soft-double "%f" conversions plus mallinfo(): formatted only when the values were refreshed
             // (twice a second), not every frame. The text is still drawn every frame. For an A/B measurement:
@@ -1126,6 +1272,12 @@ LAB_00439350:
                 // Parts of the frame that are timed on their own. The rest is what none of the timers cover.
                 const f64 untimed = t[PS2_T_RENDER] - t[PS2_T_AUDIO] - t[PS2_T_SNDQUEUE] - t[PS2_T_ANM_FLUSH] -
                                     t[PS2_T_PRESENT] - t[PS2_T_CALC_CHAIN] - t[PS2_T_DRAW_CHAIN];
+#ifdef TH07_PS2_HYBRID_FPS
+                sprintf(s_Diag[baseLines], "PRES %.1f max %.1f LOGIC %.0f fs %d", g_Ps2Gov.present, g_Ps2Gov.presentMax,
+                        g_Ps2Gov.logic, g_Ps2Gov.level);
+                sprintf(s_Diag[baseLines + 1], "INTERP %s sw %u fsChg %u CAP30 %s", g_Ps2Gov.interp ? "ON" : "off",
+                        g_Ps2Gov.switches, g_Ps2Gov.levelChanges, g_Ps2Gov.presentMax <= 30.6 ? "ok" : "BROKEN");
+#endif
                 sprintf(s_Diag[0], "FPS %.0f  GS %.2f  EE~ %.1f ms/frame", (f64)g_Ps2DiagFps, g_Ps2DiagGsMs,
                         frameMs - g_Ps2DiagGsMs);
                 sprintf(s_Diag[1], "RAM heap used %dK  free %dK", (int)(mi.uordblks / 1024), (int)(mi.fordblks / 1024));
