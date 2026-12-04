@@ -3,6 +3,10 @@
 #include <SDL2/SDL_surface.h>
 #include <SDL2/SDL_ttf.h>
 #ifdef __PS2__
+#if defined(__PS2__) && !defined(TH07_PS2_NO_FAST_TEXT_BLIT)
+#include "Ps2TextBlit.hpp"
+#define PS2_FAST_TEXT_BLIT 1
+#endif
 #ifdef __PS2__
 #include "Ps2Timing.hpp"
 #else
@@ -331,34 +335,38 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
     SDL_SetSurfaceColorMod(textSurf, 0, 0, 0);
     SDL_Rect dstRect;
     {
-    PS2_SPAN("text blits");
-    if (outlineType != 0xffffffff)
-    {
-        i32 dx[4] = {4, 0, 2, 2};
-        i32 dy[4] = {2, 2, 0, 4};
-        for (i32 i = 0; i < 4; i++)
-        {
-            dstRect = {xPos * 2 + dx[i], dy[i], textSurf->w, textSurf->h};
+        PS2_SPAN("text blits");
+        // textSurf has the colour modulation set before each blit (SDL_SetSurfaceColorMod); the fast path takes the
+        // same modulation as arguments and falls back to SDL_BlitSurface for anything it does not handle exactly
+        auto blit = [&](i32 x, i32 y, u8 mr, u8 mg, u8 mb) {
+#ifdef PS2_FAST_TEXT_BLIT
+            if (Ps2TextBlit(textSurf, textHelper.buffer, x, y, mr, mg, mb))
+                return;
+#endif
+            SDL_SetSurfaceColorMod(textSurf, mr, mg, mb);
+            dstRect = {x, y, textSurf->w, textSurf->h};
             SDL_BlitSurface(textSurf, NULL, textHelper.buffer, &dstRect);
-        }
-    }
-    else
-    {
-        i32 dx[4] = {3, 1, 2, 2};
-        i32 dy[4] = {2, 2, 1, 3};
-        for (i32 i = 0; i < 4; i++)
+        };
+        if (outlineType != 0xffffffff)
         {
-            dstRect = {xPos * 2 + dx[i], dy[i], textSurf->w, textSurf->h};
-            SDL_BlitSurface(textSurf, NULL, textHelper.buffer, &dstRect);
+            i32 dx[4] = {4, 0, 2, 2};
+            i32 dy[4] = {2, 2, 0, 4};
+            for (i32 i = 0; i < 4; i++)
+            {
+                blit(xPos * 2 + dx[i], dy[i], 0, 0, 0);
+            }
         }
-    }
+        else
+        {
+            i32 dx[4] = {3, 1, 2, 2};
+            i32 dy[4] = {2, 2, 1, 3};
+            for (i32 i = 0; i < 4; i++)
+            {
+                blit(xPos * 2 + dx[i], dy[i], 0, 0, 0);
+            }
+        }
 
-    u8 r = (textColor >> 16) & 0xFF;
-    u8 g = (textColor >> 8) & 0xFF;
-    u8 b_col = textColor & 0xFF;
-    SDL_SetSurfaceColorMod(textSurf, r, g, b_col);
-    dstRect = {xPos * 2 + 2, 2, textSurf->w, textSurf->h};
-    SDL_BlitSurface(textSurf, NULL, textHelper.buffer, &dstRect);
+        blit(xPos * 2 + 2, 2, (textColor >> 16) & 0xFF, (textColor >> 8) & 0xFF, textColor & 0xFF);
     }
 
     SDL_FreeSurface(textSurf);
