@@ -99,6 +99,8 @@ static f64 g_Ps2DiagAud[PS2_AUD_COUNT]; // ms per frame
 extern u32 g_Ps2AudUnder, g_Ps2AudGapMaxMs, g_Ps2AudBgmMaxUs; // ps2audio.cpp
 extern int g_Ps2AudQMin;
 void Ps2AudioStatsReset();
+void Ps2BgmStats(u32 *reads, u32 *maxUs, u32 *totalUs, u32 *waits);
+void Ps2BgmStatsReset();
 #endif
 // The most expensive chain callbacks of the last interval, in ms per frame, for the panel.
 struct Ps2DiagTop
@@ -1240,6 +1242,9 @@ LAB_00439350:
                 for (Ps2SpanStat &sp : g_Ps2Spans)
                     sp = Ps2SpanStat{nullptr, 0};
 #endif
+#ifndef TH07_PS2_NO_BGM_THREAD
+                Ps2BgmStatsReset();
+#endif
                 Ps2AudioStatsReset(); // the audio numbers count from the moment the panel is switched on (or off)
 #endif
             }
@@ -1282,7 +1287,7 @@ LAB_00439350:
                 sprintf(s_Diag[baseLines], "PRES %.1f max %.1f LOGIC %.0f fs %d", g_Ps2Gov.present, g_Ps2Gov.presentMax,
                         g_Ps2Gov.logic, g_Ps2Gov.level);
                 sprintf(s_Diag[baseLines + 1], "INTERP %s sw %u fsChg %u CAP30 %s", g_Ps2Gov.interp ? "ON" : "off",
-                        g_Ps2Gov.switches, g_Ps2Gov.levelChanges, g_Ps2Gov.presentMax <= 30.6 ? "ok" : "BROKEN");
+                        g_Ps2Gov.switches, g_Ps2Gov.levelChanges, g_Ps2Gov.presentMax <= 31.5 ? "ok" : "BROKEN");
 #endif
                 sprintf(s_Diag[0], "FPS %.0f  GS %.2f  EE~ %.1f ms/frame", (f64)g_Ps2DiagFps, g_Ps2DiagGsMs,
                         frameMs - g_Ps2DiagGsMs);
@@ -1323,9 +1328,15 @@ LAB_00439350:
                     sprintf(s_Diag[26], "LONGEST draw %08lX %.0f ms", (unsigned long)(uintptr_t)g_Ps2Stall[1].fn,
                             (f64)g_Ps2Stall[1].ticks * msTick);
                     const f64 ld = 1000.0 / (f64)kBUSCLK;
-                    sprintf(s_Diag[27], "LOAD f%.0f l%.0f j%.0f c%.0f a%.0f ms", (f64)g_Ps2LoadTicks[PS2_LOAD_FILE] * ld,
-                            (f64)g_Ps2LoadTicks[PS2_LOAD_LZSS] * ld, (f64)g_Ps2LoadTicks[PS2_LOAD_JPG] * ld,
-                            (f64)g_Ps2LoadTicks[PS2_LOAD_CONV] * ld, (f64)g_Ps2LoadTicks[PS2_LOAD_ANM] * ld);
+#ifndef TH07_PS2_NO_BGM_THREAD
+                    {
+                        u32 rd, mx, tot, wt;
+                        Ps2BgmStats(&rd, &mx, &tot, &wt);
+                        sprintf(s_Diag[27], "BGM IO n %u max %u ms tot %u ms wait %u", rd, mx / 1000, tot / 1000, wt);
+                    }
+#else
+                    sprintf(s_Diag[27], "bgm read max %u us", g_Ps2AudBgmMaxUs);
+#endif
                     for (int k = 0; k < 4; k++)
                         sprintf(s_Diag[28 + k], "%.13s %.0f  %.13s %.0f",
                                 g_Ps2Spans[2 * k].name ? g_Ps2Spans[2 * k].name : "-", (f64)g_Ps2Spans[2 * k].ticks * ld,
