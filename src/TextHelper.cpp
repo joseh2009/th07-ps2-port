@@ -7,6 +7,15 @@
 #include "Ps2TextBlit.hpp"
 #define PS2_FAST_TEXT_BLIT 1
 #endif
+#if defined(__PS2__) && !defined(TH07_PS2_NO_LOAD_PUMP)
+#include "ps2audio.hpp"
+// Every line of text is a long call (the font renderer alone takes ~70 ms, a menu draws a dozen of them) and the
+// audsrv queue holds only about 90 ms of sound. The audio is topped up before the line and again after the glyphs are
+// rendered; the mixed sound is the same, only produced earlier. TH07_PS2_NO_LOAD_PUMP removes it.
+#define PS2_TEXT_PUMP() ps2audio_pump()
+#else
+#define PS2_TEXT_PUMP() ((void)0)
+#endif
 #ifdef __PS2__
 #include "Ps2Timing.hpp"
 #else
@@ -255,6 +264,7 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
     {
         return;
     }
+    PS2_TEXT_PUMP();
 
     if (!g_Font)
     {
@@ -303,6 +313,7 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
     {
         SDL_free(convStr);
     }
+    PS2_TEXT_PUMP();
     if (!textSurf)
     {
         return;

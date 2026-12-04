@@ -930,7 +930,8 @@ struct Ps2FpsGov
     int lowWindows = 0;     // consecutive windows below 55 at level 1
     int probeWindows = 0;   // windows left to confirm a retry of level 1
     int settle = 0;         // windows to ignore after a change (they straddle it)
-    f64 retrySec = 8.0;     // pause before the next retry of level 1
+    int interpDwell = 0;    // windows in a row on the other side of the interp threshold
+    f64 retrySec = 30.0;    // pause before the next retry of level 1 (doubles on a miss, up to 240 s)
     f64 retryAt = 0.0;      // time of the next retry (seconds)
     u64 lastCounter = 0;
     i32 lastFrames = 0;
@@ -971,9 +972,13 @@ static void Ps2FpsGovern(f32 logicFps)
     if (g.level != (int)g_Supervisor.cfg.frameskipConfig && g.settle == 0)
         g.level = (int)g_Supervisor.cfg.frameskipConfig; // changed from the dev menu: follow it
 
-    // Interpolation mode with hysteresis, from the logic rate the console reaches with the 30 FPS setting. It is
-    // only judged at level 1 and not while a retry is being confirmed or just after a change: at level 2 the rate is
-    // higher because less is drawn, which says nothing about the 30 FPS setting.
+    // Windows of a scene load (a few logic ticks) are not a measure of the speed of play: ignore them
+    const bool measuring = g.settle == 0 && g.logic >= 10.0;
+
+    // Interpolation mode: on at >= 52 logic FPS, off at < 48, and only after 6 windows (3 s) on the other side of the
+    // threshold. Measured on console: the logic rate at 30 FPS wanders between 48 and 58 in play, so a threshold alone
+    // flipped the mode 13 times in a few minutes. Only judged at level 1: at level 2 the rate is higher because less
+    // is drawn, which says nothing about the 30 FPS setting.
     if (g.level != 1)
     {
         if (g.interp)
@@ -981,17 +986,16 @@ static void Ps2FpsGovern(f32 logicFps)
             g.interp = false;
             g.switches++;
         }
+        g.interpDwell = 0;
     }
-    else if (g.settle == 0 && g.probeWindows == 0 && g.logic >= 10.0) // a scene load is not a speed
+    else if (measuring && g.probeWindows == 0)
     {
-        if (!g.interp && g.logic >= 52.0)
+        const bool wantOn = g.interp ? g.logic >= 48.0 : g.logic >= 52.0;
+        g.interpDwell = (wantOn != g.interp) ? g.interpDwell + 1 : 0;
+        if (g.interpDwell >= 6)
         {
-            g.interp = true;
-            g.switches++;
-        }
-        else if (g.interp && g.logic < 48.0)
-        {
-            g.interp = false;
+            g.interp = wantOn;
+            g.interpDwell = 0;
             g.switches++;
         }
     }
@@ -1001,18 +1005,20 @@ static void Ps2FpsGovern(f32 logicFps)
         g.settle--;
         return;
     }
-    // Windows of a scene load (a few logic ticks) are not a measure of the speed of play: ignore them
     if (g.logic < 10.0)
         return;
+    // Measured on console: at the 30 FPS setting the logic reaches 54-58 ticks a second (28-29 FPS shown), which is
+    // 90-97% of the game speed and a steady picture. Drawing less to get the last few percent costs 10 FPS, so the
+    // level only drops when the game is clearly slow (below 45 ticks a second, under 75% speed) for 4 s.
     if (g.level == 1)
     {
         if (g.probeWindows > 0)
         {
-            // a retry of 30 FPS: it has to hold for 3 s, a miss sends it back at once and doubles the pause
-            if (g.logic < 55.0)
+            // a retry of 30 FPS: it has to hold above 50 for 3 s, a miss sends it back at once and doubles the pause
+            if (g.logic < 50.0)
             {
                 g.level = 2;
-                g.retrySec = g.retrySec < 64.0 ? g.retrySec * 2.0 : 64.0;
+                g.retrySec = g.retrySec < 240.0 ? g.retrySec * 2.0 : 240.0;
                 g.retryAt = nowSec + g.retrySec;
                 g.probeWindows = 0;
                 g.levelChanges++;
@@ -1021,11 +1027,11 @@ static void Ps2FpsGovern(f32 logicFps)
                 return;
             }
             if (--g.probeWindows == 0)
-                g.retrySec = 8.0;
+                g.retrySec = 30.0;
             return;
         }
-        g.lowWindows = g.logic < 55.0 ? g.lowWindows + 1 : 0;
-        if (g.lowWindows >= 4) // 2 s below 55 ticks a second
+        g.lowWindows = g.logic < 45.0 ? g.lowWindows + 1 : 0;
+        if (g.lowWindows >= 8) // 4 s below 45 ticks a second
         {
             g.level = 2;
             g.lowWindows = 0;
