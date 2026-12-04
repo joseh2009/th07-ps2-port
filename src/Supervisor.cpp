@@ -109,7 +109,7 @@ struct Ps2DiagTop
 Ps2Stall g_Ps2Stall[2];
 #ifdef TH07_PS2_AUDIO_PROFILE
 u64 g_Ps2LoadTicks[PS2_LOAD_COUNT];
-Ps2SpanStat g_Ps2Spans[6];
+Ps2SpanStat g_Ps2Spans[8];
 #endif
 static Ps2DiagTop g_Ps2DiagCalcTop[6];
 static Ps2DiagTop g_Ps2DiagDrawTop[6];
@@ -1103,9 +1103,9 @@ LAB_00439350:
 #endif
         if (g_Ps2DiagOn)
         {
-            static char s_Diag[33][100];
+            static char s_Diag[32][100];
 #ifdef TH07_PS2_AUDIO_PROFILE
-            const int diagLines = 33;
+            const int diagLines = 32;
 #else
             const int diagLines = 21;
 #endif
@@ -1158,21 +1158,20 @@ LAB_00439350:
                 sprintf(s_Diag[23], "anm %.2f GS %.2f", t[PS2_T_ANM_FLUSH], t[PS2_T_PRESENT]);
                 sprintf(s_Diag[24], "Q min %d  EMPTY %u  gap max %u ms", g_Ps2AudQMin == 0x7fffffff ? -1 : g_Ps2AudQMin,
                         g_Ps2AudUnder, g_Ps2AudGapMaxMs);
-                sprintf(s_Diag[25], "bgm read max %u us", g_Ps2AudBgmMaxUs);
                 {
                     const f64 msTick = 1000.0 / (f64)SDL_GetPerformanceFrequency();
-                    sprintf(s_Diag[26], "LONGEST calc %08lX %.0f ms", (unsigned long)(uintptr_t)g_Ps2Stall[0].fn,
+                    sprintf(s_Diag[25], "LONGEST calc %08lX %.0f ms", (unsigned long)(uintptr_t)g_Ps2Stall[0].fn,
                             (f64)g_Ps2Stall[0].ticks * msTick);
-                    sprintf(s_Diag[27], "LONGEST draw %08lX %.0f ms", (unsigned long)(uintptr_t)g_Ps2Stall[1].fn,
+                    sprintf(s_Diag[26], "LONGEST draw %08lX %.0f ms", (unsigned long)(uintptr_t)g_Ps2Stall[1].fn,
                             (f64)g_Ps2Stall[1].ticks * msTick);
                     const f64 ld = 1000.0 / (f64)kBUSCLK;
-                    sprintf(s_Diag[28], "LOAD file %.0f lzss %.0f jpg %.0f ms", (f64)g_Ps2LoadTicks[PS2_LOAD_FILE] * ld,
-                            (f64)g_Ps2LoadTicks[PS2_LOAD_LZSS] * ld, (f64)g_Ps2LoadTicks[PS2_LOAD_JPG] * ld);
-                    sprintf(s_Diag[29], "LOAD conv %.0f anm %.0f ms", (f64)g_Ps2LoadTicks[PS2_LOAD_CONV] * ld,
-                            (f64)g_Ps2LoadTicks[PS2_LOAD_ANM] * ld);
-                    for (int k = 0; k < 3; k++)
-                        sprintf(s_Diag[30 + k], "%.13s %.0f  %.13s %.0f", g_Ps2Spans[2 * k].name ? g_Ps2Spans[2 * k].name : "-",
-                                (f64)g_Ps2Spans[2 * k].ticks * ld, g_Ps2Spans[2 * k + 1].name ? g_Ps2Spans[2 * k + 1].name : "-",
+                    sprintf(s_Diag[27], "LOAD f%.0f l%.0f j%.0f c%.0f a%.0f ms", (f64)g_Ps2LoadTicks[PS2_LOAD_FILE] * ld,
+                            (f64)g_Ps2LoadTicks[PS2_LOAD_LZSS] * ld, (f64)g_Ps2LoadTicks[PS2_LOAD_JPG] * ld,
+                            (f64)g_Ps2LoadTicks[PS2_LOAD_CONV] * ld, (f64)g_Ps2LoadTicks[PS2_LOAD_ANM] * ld);
+                    for (int k = 0; k < 4; k++)
+                        sprintf(s_Diag[28 + k], "%.13s %.0f  %.13s %.0f",
+                                g_Ps2Spans[2 * k].name ? g_Ps2Spans[2 * k].name : "-", (f64)g_Ps2Spans[2 * k].ticks * ld,
+                                g_Ps2Spans[2 * k + 1].name ? g_Ps2Spans[2 * k + 1].name : "-",
                                 (f64)g_Ps2Spans[2 * k + 1].ticks * ld);
                 }
 #endif

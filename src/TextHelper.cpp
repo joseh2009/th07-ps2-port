@@ -3,6 +3,11 @@
 #include <SDL2/SDL_surface.h>
 #include <SDL2/SDL_ttf.h>
 #ifdef __PS2__
+#ifdef __PS2__
+#include "Ps2Timing.hpp"
+#else
+#define PS2_SPAN(n)
+#endif
 #include "Ps2ShiftJis.hpp"
 #endif
 
@@ -252,7 +257,10 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
         TTF_SetFontStyle(g_Font, TTF_STYLE_BOLD);
     }
 
-    TTF_SetFontSize(g_Font, fontSize);
+    {
+        PS2_SPAN("ttf setsize");
+        TTF_SetFontSize(g_Font, fontSize);
+    }
 
     char *convStr = string;
     bool needsFree = false;
@@ -272,7 +280,11 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
     }
 
     SDL_Color white = {255, 255, 255, 255};
-    SDL_Surface *textSurf = TTF_RenderUTF8_Blended(g_Font, convStr, white);
+    SDL_Surface *textSurf;
+    {
+        PS2_SPAN("ttf render");
+        textSurf = TTF_RenderUTF8_Blended(g_Font, convStr, white);
+    }
     if (needsFree)
     {
         SDL_free(convStr);
@@ -335,10 +347,16 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
 
     SDL_FreeSurface(textSurf);
 
-    textHelper.InvertAlpha(0, 0, spriteWidth << 1, fontHeight * 2 + 6,
-                           (u32)(outlineType == 0xffffffff));
-    textHelper.CopyTextToTexture(yPos, spriteWidth, spriteHeight, fontHeight, fontWidth,
-                                 outTexture);
+    {
+        PS2_SPAN("text invert");
+        textHelper.InvertAlpha(0, 0, spriteWidth << 1, fontHeight * 2 + 6,
+                               (u32)(outlineType == 0xffffffff));
+    }
+    {
+        PS2_SPAN("text upload");
+        textHelper.CopyTextToTexture(yPos, spriteWidth, spriteHeight, fontHeight, fontWidth,
+                                     outTexture);
+    }
 }
 
 i32 TextHelper::GetLogicalStringWidth(const char *str)
