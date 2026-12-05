@@ -6,6 +6,14 @@ void Ps2HeapLog(const char *where);
 #include <kernel.h>
 #include <timer.h>
 #define PS2_BGM_NOW_US() ((uint32_t)(GetTimerSystemTime() * 1000u / (kBUSCLK / 1000u)))
+extern int g_Ps2ReaderPrio; // ps2audio.cpp: just above the main thread, so the reader is not starved
+#include <kernel.h>
+#define PS2_BGM_READER_INIT() \
+    do \
+    { \
+        if (g_Ps2ReaderPrio > 0) \
+            ChangeThreadPriority(GetThreadId(), g_Ps2ReaderPrio); \
+    } while (0)
 #include "Ps2BgmStream.hpp"
 #define PS2_BGM_THREAD 1
 #endif

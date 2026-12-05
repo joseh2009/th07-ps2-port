@@ -22,6 +22,9 @@
 #include <string.h>
 #include <unistd.h>
 
+#ifndef PS2_BGM_READER_INIT
+#define PS2_BGM_READER_INIT() ((void)0)
+#endif
 #ifndef PS2_BGM_NOW_US
 #define PS2_BGM_NOW_US() 0u
 #endif
@@ -53,6 +56,7 @@ inline void Ps2BgmBarrier() { __sync_synchronize(); }
 inline void *Ps2BgmReaderMain(void *arg)
 {
     Ps2BgmStream *s = (Ps2BgmStream *)arg;
+    PS2_BGM_READER_INIT();
     while (!s->quit)
     {
         if (s->seekReq)

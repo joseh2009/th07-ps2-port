@@ -5,6 +5,9 @@
 #include <audsrv.h>
 #include <loadfile.h>
 #include <sifrpc.h>
+#include <kernel.h>
+#include <pthread.h>
+#include <unistd.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -14,9 +17,11 @@
 #include <type_traits>
 #include <vector>
 
+void ps2audio_thread_start();
 void Ps2LogAppend(const char *text); // ps2boot.cpp
 void Ps2SifInitOnce();              // ps2boot.cpp
 
+int g_Ps2AudMainPrio = 0, g_Ps2AudPrio = 0; // thread priorities, for the R3 panel
 size_t g_Ps2AudioBytes = 0; // EE RAM held by decoded effects (read by Ps2HeapLog)
 #ifdef TH07_PS2_AUDIO_PROFILE
 u64 g_Ps2AudTicks[PS2_AUD_COUNT];
@@ -44,7 +49,21 @@ bool g_dev = false;
 std::vector<ma_sound *> g_sounds;
 volatile ma_uint64 g_framesMixed = 0;
 
-// Everything runs on the main thread (audio is mixed in ps2audio_pump() from the main loop), so no locking is needed.
+// The audio is mixed and sent by its own thread (ps2audio_thread, started by ps2audio_engine_init) so a long call of the
+// main thread (a line of text takes 300 ms or more on console, the audsrv queue holds only ~90 ms of sound) cannot run
+// the queue dry. The thread runs at a higher priority than the main thread. g_mu protects the sound list and the
+// sound state (the ma_sound_* calls below and the mixer); the audsrv calls are made outside of it.
+// TH07_PS2_NO_AUDIO_THREAD: no thread, ps2audio_pump() from the main loop mixes as before (the lock is then free).
+pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+struct AudLock
+{
+    AudLock() { pthread_mutex_lock(&g_mu); }
+    ~AudLock() { pthread_mutex_unlock(&g_mu); }
+};
+volatile bool g_threadOn = false; // the audio thread is running: ps2audio_pump() from the main loop does nothing
+volatile bool g_threadQuit = false;
+pthread_t g_thread;
+int g_audPrio = 0;
 
 // Log to the EE console and to the on-screen exit log (see ps2boot.cpp)
 void AudioLog(const char *fmt, ...)
@@ -515,10 +534,11 @@ ma_result ps2audio_engine_init(ma_engine *e)
     g_dev = true;
     e->running = true;
     AudioLog("audio: audsrv ready (%d Hz, 16 bit, stereo)\n", kRate);
+    ps2audio_thread_start();
     return MA_SUCCESS;
 }
 
-void ps2audio_pump()
+static void PumpBody()
 {
     if (!g_dev)
         return;
@@ -554,6 +574,7 @@ void ps2audio_pump()
             break;
         {
             PS2_AUD_TIME(PS2_AUD_MIX);
+            AudLock lock;
             MixFrames(out, kChunk);
         }
         int wrote;
@@ -571,8 +592,64 @@ void ps2audio_pump()
     }
 }
 
+int g_Ps2ReaderPrio = 0; // priority for the BGM read-ahead thread (just above the main thread), 0 = leave it
+
+static void *AudioThreadMain(void *)
+{
+    if (g_audPrio > 0)
+        ChangeThreadPriority(GetThreadId(), g_audPrio);
+    while (!g_threadQuit)
+    {
+        PumpBody();
+        usleep(4000);
+    }
+    return NULL;
+}
+
+void ps2audio_pump()
+{
+    if (g_threadOn)
+        return; // the audio thread does this
+    PumpBody();
+}
+
+void ps2audio_thread_start()
+{
+#ifndef TH07_PS2_NO_AUDIO_THREAD
+    // The thread has to outrank the main thread or it only runs when the main thread waits. Keep the main thread
+    // where it is unless it is at the very top, then move it down a little to leave room above it.
+    ee_thread_status_t st;
+    const int self = GetThreadId();
+    int mainPrio = 0;
+    if (ReferThreadStatus(self, &st) >= 0)
+        mainPrio = st.current_priority;
+    if (mainPrio < 4)
+    {
+        ChangeThreadPriority(self, 10);
+        mainPrio = 10;
+    }
+    g_audPrio = mainPrio - 2;
+    g_Ps2ReaderPrio = mainPrio - 1;
+    g_Ps2AudMainPrio = mainPrio;
+    g_Ps2AudPrio = g_audPrio;
+    g_threadQuit = false;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 64 * 1024);
+    if (pthread_create(&g_thread, &attr, AudioThreadMain, NULL) == 0)
+        g_threadOn = true;
+    pthread_attr_destroy(&attr);
+#endif
+}
+
 void ps2audio_engine_uninit(ma_engine *e)
 {
+    if (g_threadOn)
+    {
+        g_threadQuit = true;
+        pthread_join(g_thread, NULL);
+        g_threadOn = false;
+    }
     if (g_dev)
     {
         audsrv_stop_audio();
@@ -596,17 +673,20 @@ ma_result ma_sound_init_from_data_source(ma_engine *, ma_data_source *ds, ma_uin
         return MA_ERROR;
     s->ds = ds;
     s->volume = 1.0f;
+    AudLock lock;
     g_sounds.push_back(s);
     return MA_SUCCESS;
 }
 
 void ma_sound_uninit(ma_sound *s)
 {
+    AudLock lock;
     g_sounds.erase(std::remove(g_sounds.begin(), g_sounds.end(), s), g_sounds.end());
 }
 
 ma_result ma_sound_start(ma_sound *s)
 {
+    AudLock lock;
     s->playing = true;
     s->atEnd = false;
     return MA_SUCCESS;
@@ -616,24 +696,28 @@ ma_result ma_sound_stop(ma_sound *s)
 {
     if (!s)
         return MA_INVALID_ARGS;
+    AudLock lock;
     s->playing = false;
     return MA_SUCCESS;
 }
 
 ma_result ma_sound_seek_to_pcm_frame(ma_sound *s, ma_uint64 frame)
 {
+    AudLock lock;
     const ma_data_source_vtable *vt = ((ma_data_source_base *)s->ds)->vtable;
     return vt->onSeek ? vt->onSeek(s->ds, frame) : MA_ERROR;
 }
 
 void ma_sound_set_volume(ma_sound *s, float v)
 {
+    AudLock lock;
     s->volume = v;
 }
 
 void ma_sound_set_fade_start_in_milliseconds(ma_sound *s, float volBeg, float volEnd, ma_uint64 lenMs,
                                              ma_uint64 absoluteGlobalTimeMs)
 {
+    AudLock lock;
     s->fading = true;
     s->fadeFrom = volBeg < 0 ? 1.0f : volBeg; // -1 = current volume (the per-sound volume is applied separately)
     s->fadeTo = volEnd;

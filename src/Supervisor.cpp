@@ -97,6 +97,7 @@ u64 g_Ps2TimerTicks[PS2_T_COUNT];
 #ifdef TH07_PS2_AUDIO_PROFILE
 static f64 g_Ps2DiagAud[PS2_AUD_COUNT]; // ms per frame
 extern u32 g_Ps2AudUnder, g_Ps2AudGapMaxMs, g_Ps2AudBgmMaxUs; // ps2audio.cpp
+extern int g_Ps2AudMainPrio, g_Ps2AudPrio;
 extern int g_Ps2AudQMin;
 void Ps2AudioStatsReset();
 void Ps2BgmStats(u32 *reads, u32 *maxUs, u32 *totalUs, u32 *waits);
@@ -1319,8 +1320,8 @@ LAB_00439350:
                 sprintf(s_Diag[22], "bgm %.2f sfx %.2f mix %.2f", a[PS2_AUD_BGM], a[PS2_AUD_SFX],
                         a[PS2_AUD_MIX] - a[PS2_AUD_BGM] - a[PS2_AUD_SFX]);
                 sprintf(s_Diag[23], "anm %.2f GS %.2f", t[PS2_T_ANM_FLUSH], t[PS2_T_PRESENT]);
-                sprintf(s_Diag[24], "Q min %d  EMPTY %u  gap max %u ms", g_Ps2AudQMin == 0x7fffffff ? -1 : g_Ps2AudQMin,
-                        g_Ps2AudUnder, g_Ps2AudGapMaxMs);
+                sprintf(s_Diag[24], "Q min %d EMPTY %u gap %u ms P%d/%d", g_Ps2AudQMin == 0x7fffffff ? -1 : g_Ps2AudQMin,
+                        g_Ps2AudUnder, g_Ps2AudGapMaxMs, g_Ps2AudMainPrio, g_Ps2AudPrio);
                 {
                     const f64 msTick = 1000.0 / (f64)SDL_GetPerformanceFrequency();
                     sprintf(s_Diag[25], "LONGEST calc %08lX %.0f ms", (unsigned long)(uintptr_t)g_Ps2Stall[0].fn,
