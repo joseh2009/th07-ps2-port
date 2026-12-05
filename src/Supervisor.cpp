@@ -353,6 +353,14 @@ void AnmManager::ReleaseVertexBuffer()
 {
 }
 
+#ifdef __PS2__
+void Ps2BootMark(int idx);
+extern unsigned g_Ps2BootMs[16];
+#define PS2_BOOT_MARK(i) Ps2BootMark(i)
+#else
+#define PS2_BOOT_MARK(i) ((void)0)
+#endif
+
 u32 Supervisor::OnUpdate(Supervisor *arg)
 {
     g_AnmManager->SetVertexShader(255);
@@ -762,6 +770,7 @@ ZunResult Supervisor::AddedCallback(Supervisor *arg)
     g_Supervisor.gfxDevice->SwapBuffers();
     g_Supervisor.gfxDevice->Clear(CLEAR_COLOR_BUFFER);
     g_Supervisor.gfxDevice->SwapBuffers();
+    PS2_BOOT_MARK(7);
     if (LoadGameData() != ZUN_SUCCESS)
     {
         return ZUN_ERROR;
@@ -800,14 +809,17 @@ ZunResult Supervisor::AddedCallback(Supervisor *arg)
     {
         arg->midiOutput->ReadFileData(30, "bgm/init.mid");
     }
+    PS2_BOOT_MARK(8);
     if (g_SoundPlayer.InitSoundBuffers() != ZUN_SUCCESS)
     {
         g_GameErrorContext.Log("sound: InitSoundBuffers failed, some effects may be missing\n");
     }
+    PS2_BOOT_MARK(9);
     if (g_AnmManager->LoadAnms(ANM_FILE_TEXT, "data/text.anm", ANM_OFFSET_TEXT) != ZUN_SUCCESS)
     {
         return ZUN_ERROR;
     }
+    PS2_BOOT_MARK(10);
 
     if (AsciiManager::RegisterChain() != ZUN_SUCCESS)
     {
@@ -1200,6 +1212,28 @@ LAB_00439350:
         fpsCounterPos.y = 464.0f;
         fpsCounterPos.z = 0.0f;
         g_AsciiManager.AddString(&fpsCounterPos, g_FpsCounterBuffer);
+#if defined(__PS2__) && defined(TH07_PS2_AUDIO_PROFILE)
+        {
+            // Boot timeline (ms since main), shown for the first ~40 s of the game: where the start-up time goes
+            PS2_BOOT_MARK(11);
+            static int s_bootShown = 0;
+            if (s_bootShown < 1200)
+            {
+                s_bootShown++;
+                const unsigned *b = g_Ps2BootMs;
+                char l1[100], l2[100];
+                snprintf(l1, sizeof(l1), "BOOT scr %u pad %u cfg %u gfx %u snd %u", b[1], b[2], b[3], b[4], b[5]);
+                snprintf(l2, sizeof(l2), "reg %u dat@%u sfx %u-%u txt %u rdy %u", b[6], b[7], b[8], b[9], b[10], b[11]);
+                ZunVec3 bp;
+                bp.x = 16.0f;
+                bp.y = 440.0f;
+                bp.z = 0.0f;
+                g_AsciiManager.AddString(&bp, l1);
+                bp.y = 452.0f;
+                g_AsciiManager.AddString(&bp, l2);
+            }
+        }
+#endif
 #ifdef __PS2__
         // Start-up status, top left. Shown whatever the controller does, so it tells whether the files and the pad
         // were set up even when no buttons work.

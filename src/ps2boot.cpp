@@ -227,6 +227,12 @@ void Ps2BootScreen(int argc, char **argv)
     scr_printf("  Looking for th07.dat:\n");
     for (const char *c : candidates)
     {
+#ifndef TH07_PS2_BOOT_SCAN_ALL
+        // The first folder that has th07.dat is the one used. The rest were still tried (cdrom0:, host: and mc0: can
+        // each wait a long time when nothing is there), so the scan stops here. TH07_PS2_BOOT_SCAN_ALL = old behavior.
+        if (chosen)
+            break;
+#endif
         long n;
         bool ok = CanOpen(c, "th07.dat", &n);
         scr_printf("    %-12s %s\n", c[0] ? c : "(cwd)", ok ? "FOUND" : "no");
@@ -270,7 +276,11 @@ void Ps2BootScreen(int argc, char **argv)
     }
     g_Ps2FilesOk = 1; // only reached when every required file was found; shown on the title screen
     scr_printf("  All required files found. Starting game...\n");
+#ifdef TH07_PS2_BOOT_SCAN_ALL
     sleep(4);
+#else
+    sleep(1);
+#endif
 }
 #endif
 
@@ -301,3 +311,19 @@ void Ps2SifInitOnce()
         done = true;
     }
 }
+
+#ifdef __PS2__
+#include <timer.h>
+// Boot timeline: milliseconds since main() for each start-up step, shown on the title screen (profile builds).
+unsigned g_Ps2BootMs[16];
+static unsigned long long s_BootT0 = 0;
+void Ps2BootMark(int idx)
+{
+    if (idx < 0 || idx >= 16)
+        return;
+    if (s_BootT0 == 0)
+        s_BootT0 = GetTimerSystemTime();
+    if (g_Ps2BootMs[idx] == 0)
+        g_Ps2BootMs[idx] = (unsigned)((GetTimerSystemTime() - s_BootT0) / (kBUSCLK / 1000)) + 1;
+}
+#endif
