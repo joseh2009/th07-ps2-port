@@ -147,6 +147,11 @@ inline bool Ps2BgmStreamStart(Ps2BgmStream *s, FILE *file, uint32_t firstAbs, ui
         return false;
     }
     pthread_attr_destroy(&attr);
+    // A new thread starts at the default (low) priority and only gets the CPU when the main thread waits for something; on
+    // console that was up to 22 s into a stage (R3 panel: rp 0 st 0 lp 0, then 1st 22399 ms). Sleep here until the thread has
+    // run and raised its own priority (PS2_BGM_READER_INIT), so it is above the main thread from the start.
+    for (int i = 0; i < 200 && s->rdState == 0; i++)
+        usleep(1000);
     s->started = true;
     return true;
 }
