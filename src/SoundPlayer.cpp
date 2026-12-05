@@ -1216,6 +1216,8 @@ void Ps2BgmStats(u32 *reads, u32 *maxUs, u32 *totalUs, u32 *waits)
     *totalUs = st ? st->totalUs : 0;
     *waits = st ? st->waits : 0;
 }
+u32 Ps2BgmFirstMs() { const Ps2BgmStream *st = g_SoundPlayer.bgmDataSource ? g_SoundPlayer.bgmDataSource->stream : NULL; return st ? st->firstUs / 1000 : 0; }
+u32 Ps2BgmQueuedKB() { const Ps2BgmStream *st = g_SoundPlayer.bgmDataSource ? g_SoundPlayer.bgmDataSource->stream : NULL; return st ? (st->head - st->tail) / 1024 : 0; }
 void Ps2BgmStatsReset()
 {
     Ps2BgmStream *st = g_SoundPlayer.bgmDataSource ? g_SoundPlayer.bgmDataSource->stream : NULL;

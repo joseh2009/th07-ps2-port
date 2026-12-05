@@ -38,6 +38,7 @@ struct Ps2BgmStream
     volatile uint32_t head;  // bytes produced (reader)
     volatile uint32_t tail;  // bytes consumed (consumer)
     volatile int quit;
+    uint32_t startUs, firstUs; // diagnostics: when the stream was started / how long until the first block arrived
     volatile int eof;        // the file ended or failed: no more data will come
     volatile int seekReq;
     uint32_t seekAbs;        // file offset for the seek request
@@ -97,6 +98,8 @@ inline void *Ps2BgmReaderMain(void *arg)
             s->eof = 1; // the old code ended the sound here too
             continue;
         }
+        if (s->firstUs == 0)
+            s->firstUs = PS2_BGM_NOW_US() - s->startUs + 1;
         Ps2BgmBarrier(); // the bytes are in the ring before head moves
         s->head += (uint32_t)got;
         s->segRem -= (uint32_t)got;
@@ -119,6 +122,7 @@ inline bool Ps2BgmStreamStart(Ps2BgmStream *s, FILE *file, uint32_t firstAbs, ui
     s->loopAbs = loopAbs;
     s->loopLen = loopLen;
     s->segRem = firstLen;
+    s->startUs = PS2_BGM_NOW_US();
     fseek(file, (long)firstAbs, SEEK_SET);
     pthread_attr_t attr;
     pthread_attr_init(&attr);

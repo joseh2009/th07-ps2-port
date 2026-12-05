@@ -103,6 +103,8 @@ void Ps2AudioStatsReset();
 void Ps2BgmStats(u32 *reads, u32 *maxUs, u32 *totalUs, u32 *waits);
 extern uint32_t g_Ps2FontHits, g_Ps2FontMisses, g_Ps2FontMissUs, g_Ps2FontMaxUs;
 void Ps2BgmStatsReset();
+u32 Ps2BgmFirstMs();
+u32 Ps2BgmQueuedKB();
 #endif
 // The most expensive chain callbacks of the last interval, in ms per frame, for the panel.
 struct Ps2DiagTop
@@ -1334,7 +1336,7 @@ LAB_00439350:
                     {
                         u32 rd, mx, tot, wt;
                         Ps2BgmStats(&rd, &mx, &tot, &wt);
-                        sprintf(s_Diag[27], "BGM n %u max %u wait %u FNT h %u m %u max %u ms", rd, mx / 1000, wt, g_Ps2FontHits, g_Ps2FontMisses, g_Ps2FontMaxUs / 1000);
+                        sprintf(s_Diag[27], "BGM n %u mx %u w %u 1st %u ms q %uK FNT m %u", rd, mx / 1000, wt, Ps2BgmFirstMs(), Ps2BgmQueuedKB(), g_Ps2FontMisses);
                     }
 #else
                     sprintf(s_Diag[27], "bgm read max %u us", g_Ps2AudBgmMaxUs);
