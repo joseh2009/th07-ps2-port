@@ -14,6 +14,12 @@ extern int g_Ps2ReaderPrio; // ps2audio.cpp: just above the main thread, so the 
         if (g_Ps2ReaderPrio > 0) \
             ChangeThreadPriority(GetThreadId(), g_Ps2ReaderPrio); \
     } while (0)
+static inline int Ps2ThreadPrio()
+{
+    ee_thread_status_t st;
+    return ReferThreadStatus(GetThreadId(), &st) >= 0 ? st.current_priority : -1;
+}
+#define PS2_BGM_THREAD_PRIO() Ps2ThreadPrio()
 #include "Ps2BgmStream.hpp"
 #define PS2_BGM_THREAD 1
 #endif
@@ -1215,6 +1221,13 @@ void Ps2BgmStats(u32 *reads, u32 *maxUs, u32 *totalUs, u32 *waits)
     *maxUs = st ? st->maxUs : 0;
     *totalUs = st ? st->totalUs : 0;
     *waits = st ? st->waits : 0;
+}
+void Ps2BgmDiag(int *prio, int *state, u32 *loops)
+{
+    const Ps2BgmStream *st = g_SoundPlayer.bgmDataSource ? g_SoundPlayer.bgmDataSource->stream : NULL;
+    *prio = st ? st->rdPrio : -9;
+    *state = st ? st->rdState : -9;
+    *loops = st ? st->rdLoops : 0;
 }
 u32 Ps2BgmFirstMs() { const Ps2BgmStream *st = g_SoundPlayer.bgmDataSource ? g_SoundPlayer.bgmDataSource->stream : NULL; return st ? st->firstUs / 1000 : 0; }
 u32 Ps2BgmQueuedKB() { const Ps2BgmStream *st = g_SoundPlayer.bgmDataSource ? g_SoundPlayer.bgmDataSource->stream : NULL; return st ? (st->head - st->tail) / 1024 : 0; }

@@ -25,6 +25,9 @@
 #ifndef PS2_BGM_READER_INIT
 #define PS2_BGM_READER_INIT() ((void)0)
 #endif
+#ifndef PS2_BGM_THREAD_PRIO
+#define PS2_BGM_THREAD_PRIO() 0
+#endif
 #ifndef PS2_BGM_NOW_US
 #define PS2_BGM_NOW_US() 0u
 #endif
@@ -38,6 +41,9 @@ struct Ps2BgmStream
     volatile uint32_t head;  // bytes produced (reader)
     volatile uint32_t tail;  // bytes consumed (consumer)
     volatile int quit;
+    volatile int rdState;      // diagnostics: 1 init, 2 idle/sleeping, 3 in fread, 4 seeking
+    volatile uint32_t rdLoops; // loops of the reader thread
+    int rdPrio;                // priority the reader really has
     uint32_t startUs, firstUs; // diagnostics: when the stream was started / how long until the first block arrived
     volatile int eof;        // the file ended or failed: no more data will come
     volatile int seekReq;
@@ -57,9 +63,12 @@ inline void Ps2BgmBarrier() { __sync_synchronize(); }
 inline void *Ps2BgmReaderMain(void *arg)
 {
     Ps2BgmStream *s = (Ps2BgmStream *)arg;
+    s->rdState = 1;
     PS2_BGM_READER_INIT();
+    s->rdPrio = PS2_BGM_THREAD_PRIO();
     while (!s->quit)
     {
+        s->rdLoops++;
         if (s->seekReq)
         {
             fseek(s->file, (long)s->seekAbs, SEEK_SET);
@@ -72,9 +81,11 @@ inline void *Ps2BgmReaderMain(void *arg)
         }
         if (s->eof || s->ringSize - (s->head - s->tail) < s->block)
         {
+            s->rdState = 2;
             usleep(2000);
             continue;
         }
+        s->rdState = 3;
         if (s->segRem == 0)
         {
             fseek(s->file, (long)s->loopAbs, SEEK_SET);
@@ -89,6 +100,7 @@ inline void *Ps2BgmReaderMain(void *arg)
         const uint32_t t0 = PS2_BGM_NOW_US();
         const size_t got = fread(s->ring + pos, 1, n, s->file);
         const uint32_t us = PS2_BGM_NOW_US() - t0;
+        s->rdState = 2;
         s->reads++;
         s->totalUs += us;
         if (us > s->maxUs)
