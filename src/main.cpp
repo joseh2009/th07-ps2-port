@@ -1,3 +1,4 @@
+#include "Ps2LoadScreen.hpp"
 #include <SDL2/SDL.h>
 #include <cstdio>
 
@@ -91,6 +92,7 @@ start:
 #endif
     printf("th07 PS2: window/backend/rendering ready\n");
     fflush(stdout);
+    PS2_LOAD(5, "INITIALIZING AUDIO");
     if (g_SoundPlayer.InitializeSound() != ZUN_SUCCESS)
     {
         // SoundPlayer checks its engine pointer everywhere, so the game runs silently; make that visible in the log.
@@ -99,6 +101,7 @@ start:
 #ifdef __PS2__
     Ps2BootMark(5);
 #endif
+    PS2_LOAD(10, "STARTING GAME");
     Controller::ResetKeyboard();
     g_AnmManager = new AnmManager();
     if (!g_Supervisor.cfg.windowed)

@@ -3,6 +3,7 @@
 #include "AnmManager.hpp"
 #include "GameErrorContext.hpp"
 #include "GameWindow.hpp"
+#include "Ps2LoadScreen.hpp"
 #include "Supervisor.hpp"
 
 #include <algorithm>
@@ -17,6 +18,10 @@
 #include <gsToolkit.h>
 #include <kernel.h>
 #include <malloc.h>
+
+#ifndef TH07_PS2_NO_LOAD_SCREEN
+static PS2GS *g_LoadSelf = nullptr; // for Ps2LoadScreen, defined further down
+#endif
 
 // Framebuffer depth. 16 bit (with dithering) leaves ~1.2 MB more VRAM for textures than 32 bit.
 // Build with -DTH07_PS2_CT32 to get a 32 bit framebuffer instead.
@@ -212,11 +217,16 @@ ZunGraphics *PS2GS::Init()
         gsKit_finish();
         gsKit_sync_flip(gs);
     }
-#ifndef TH07_PS2_NO_BOOT_FLASH
+#if !defined(TH07_PS2_NO_BOOT_FLASH) && defined(TH07_PS2_NO_LOAD_SCREEN)
     for (int i = 0; i < 90; i++)
         gsKit_vsync_wait();
 #endif
 
+#ifndef TH07_PS2_NO_LOAD_SCREEN
+    g_LoadSelf = self;
+    Ps2LoadScreen(2, "INITIALIZING GRAPHICS");
+    Ps2LoadScreen(2, "INITIALIZING GRAPHICS"); // both frame buffers
+#endif
     self->clipVerts.reserve(1024);
     self->texBatch.reserve(kMaxBatchVerts);
     self->uvBatch.reserve(kMaxBatchVerts);
@@ -562,6 +572,149 @@ void PS2GS::ApplyRenderState()
 
     stateCacheValid = PS2_STATE_CACHE != 0;
 }
+
+
+// ------------------------------------------------------------------------------------------------
+// Start-up loading screen (BIOS style). Drawn straight into the GS with a built-in 5x7 font, so it works before the
+// game has any texture or text loaded. TH07_PS2_NO_LOAD_SCREEN removes it.
+// ------------------------------------------------------------------------------------------------
+#ifndef TH07_PS2_NO_LOAD_SCREEN
+static bool g_LoadScreenDone = false;
+
+// 5x7 glyphs, one byte per column (bit 0 = top row), ASCII 0x20..0x5A
+static const unsigned char kGlyph[59][5] = {
+    {0, 0, 0, 0, 0}, {0, 0, 0x5F, 0, 0}, {0, 7, 0, 7, 0}, {0x14, 0x7F, 0x14, 0x7F, 0x14}, {0x24, 0x2A, 0x7F, 0x2A, 0x12},
+    {0x23, 0x13, 8, 0x64, 0x62}, {0x36, 0x49, 0x56, 0x20, 0x50}, {0, 8, 7, 3, 0}, {0, 0x1C, 0x22, 0x41, 0},
+    {0, 0x41, 0x22, 0x1C, 0}, {0x2A, 0x1C, 0x7F, 0x1C, 0x2A}, {8, 8, 0x3E, 8, 8}, {0, 0x80, 0x70, 0x30, 0},
+    {8, 8, 8, 8, 8}, {0, 0, 0x60, 0x60, 0}, {0x20, 0x10, 8, 4, 2}, {0x3E, 0x51, 0x49, 0x45, 0x3E},
+    {0, 0x42, 0x7F, 0x40, 0}, {0x72, 0x49, 0x49, 0x49, 0x46}, {0x21, 0x41, 0x49, 0x4D, 0x33},
+    {0x18, 0x14, 0x12, 0x7F, 0x10}, {0x27, 0x45, 0x45, 0x45, 0x39}, {0x3C, 0x4A, 0x49, 0x49, 0x31},
+    {0x41, 0x21, 0x11, 9, 7}, {0x36, 0x49, 0x49, 0x49, 0x36}, {0x46, 0x49, 0x49, 0x29, 0x1E}, {0, 0, 0x14, 0, 0},
+    {0, 0x40, 0x34, 0, 0}, {0, 8, 0x14, 0x22, 0x41}, {0x14, 0x14, 0x14, 0x14, 0x14}, {0, 0x41, 0x22, 0x14, 8},
+    {2, 1, 0x59, 9, 6}, {0x3E, 0x41, 0x5D, 0x59, 0x4E}, {0x7C, 0x12, 0x11, 0x12, 0x7C}, {0x7F, 0x49, 0x49, 0x49, 0x36},
+    {0x3E, 0x41, 0x41, 0x41, 0x22}, {0x7F, 0x41, 0x41, 0x41, 0x3E}, {0x7F, 0x49, 0x49, 0x49, 0x41},
+    {0x7F, 9, 9, 9, 1}, {0x3E, 0x41, 0x41, 0x51, 0x73}, {0x7F, 8, 8, 8, 0x7F}, {0, 0x41, 0x7F, 0x41, 0},
+    {0x20, 0x40, 0x41, 0x3F, 1}, {0x7F, 8, 0x14, 0x22, 0x41}, {0x7F, 0x40, 0x40, 0x40, 0x40},
+    {0x7F, 2, 0x1C, 2, 0x7F}, {0x7F, 4, 8, 0x10, 0x7F}, {0x3E, 0x41, 0x41, 0x41, 0x3E}, {0x7F, 9, 9, 9, 6},
+    {0x3E, 0x41, 0x51, 0x21, 0x5E}, {0x7F, 9, 0x19, 0x29, 0x46}, {0x26, 0x49, 0x49, 0x49, 0x32}, {3, 1, 0x7F, 1, 3},
+    {0x3F, 0x40, 0x40, 0x40, 0x3F}, {0x1F, 0x20, 0x40, 0x20, 0x1F}, {0x3F, 0x40, 0x38, 0x40, 0x3F},
+    {0x63, 0x14, 8, 0x14, 0x63}, {3, 4, 0x78, 4, 3}, {0x61, 0x59, 0x49, 0x4D, 0x43}};
+
+static u64 LsColor(int r, int g, int b)
+{
+    return GS_SETREG_RGBAQ(r, g, b, 0x80, 0);
+}
+
+static void LsRect(GSGLOBAL *gs, float x1, float y1, float x2, float y2, u64 c)
+{
+    const float sx = (float)gs->Width / 640.0f, sy = (float)gs->Height / 448.0f;
+    gsKit_prim_sprite(gs, x1 * sx, y1 * sy, x2 * sx, y2 * sy, 0, c);
+}
+
+// width of a string in 640x448 units
+static int LsTextWidth(const char *t, int scale)
+{
+    return (int)strlen(t) * 6 * scale - scale;
+}
+
+static void LsText(GSGLOBAL *gs, int x, int y, int scale, u64 c, const char *t)
+{
+    for (; *t; t++, x += 6 * scale)
+    {
+        int ch = (unsigned char)*t;
+        if (ch >= 'a' && ch <= 'z')
+            ch -= 32;
+        if (ch < 0x20 || ch > 0x5A)
+            ch = '?';
+        const unsigned char *g = kGlyph[ch - 0x20];
+        for (int row = 0; row < 7; row++)
+        {
+            int col = 0;
+            while (col < 5)
+            {
+                if (!(g[col] & (1 << row)))
+                {
+                    col++;
+                    continue;
+                }
+                int e = col;
+                while (e < 5 && (g[e] & (1 << row)))
+                    e++;
+                LsRect(gs, (float)(x + col * scale), (float)(y + row * scale), (float)(x + e * scale),
+                       (float)(y + (row + 1) * scale), c);
+                col = e;
+            }
+        }
+    }
+}
+
+void Ps2LoadScreen(int percent, const char *label)
+{
+    PS2GS *self = g_LoadSelf;
+    if (!self || g_LoadScreenDone || !self->gs)
+        return;
+    if (percent >= 100)
+    {
+        g_LoadScreenDone = true; // after this the game draws its own frames
+        percent = 100;
+    }
+    if (percent < 0)
+        percent = 0;
+    GSGLOBAL *gs = self->gs;
+
+    gsKit_set_scissor(gs, GS_SCISSOR_RESET);
+    gs->Test->ATE = 0;
+    gs->Test->ZTST = 1; // ALWAYS
+    gsKit_set_test(gs, 0);
+    gsKit_clear(gs, LsColor(0, 0, 0x40));
+
+    // header bar with the title, and a highlighted tab under it (like the BIOS setup screens)
+    LsRect(gs, 0, 0, 640, 44, LsColor(0, 0, 0x78));
+    LsRect(gs, 0, 44, 640, 46, LsColor(0xA8, 0xA8, 0xA8));
+    const char *title = "TOUHOU 7 PS2 PORT";
+    LsText(gs, (640 - LsTextWidth(title, 3)) / 2, 12, 3, LsColor(0xFF, 0xFF, 0xFF), title);
+    LsRect(gs, 250, 52, 390, 76, LsColor(0, 0xA8, 0xA8));
+    LsText(gs, 250 + (140 - LsTextWidth("LOADING", 2)) / 2, 58, 2, LsColor(0, 0, 0), "LOADING");
+
+    // main panel
+    LsRect(gs, 30, 90, 610, 372, LsColor(0xA8, 0xA8, 0xA8));
+    LsRect(gs, 33, 93, 607, 369, LsColor(0, 0, 0xA0));
+
+    // step name and percentage
+    char pct[16];
+    snprintf(pct, sizeof(pct), "%d%%", percent);
+    LsText(gs, 70, 150, 3, LsColor(0xFF, 0xFF, 0xFF), label ? label : "LOADING");
+    LsText(gs, 570 - LsTextWidth(pct, 4), 214, 4, LsColor(0xFF, 0xFF, 0x55), pct);
+
+    // progress bar: white frame, blocks that change colour from red through yellow to green as it fills
+    const int bx = 70, by = 270, bw = 500, bh = 40;
+    LsRect(gs, (float)(bx - 4), (float)(by - 4), (float)(bx + bw + 4), (float)(by + bh + 4), LsColor(0xFF, 0xFF, 0xFF));
+    LsRect(gs, (float)(bx - 2), (float)(by - 2), (float)(bx + bw + 2), (float)(by + bh + 2), LsColor(0, 0, 0x28));
+    const int blocks = 25, bwid = bw / blocks;
+    const int lit = percent * blocks / 100;
+    for (int i = 0; i < lit; i++)
+    {
+        const int t = i * 255 / (blocks - 1); // 0..255 along the bar
+        const int r = t < 128 ? 255 : 255 - (t - 128) * 2;
+        const int g = t < 128 ? t * 2 : 255;
+        LsRect(gs, (float)(bx + i * bwid + 1), (float)by, (float)(bx + (i + 1) * bwid - 1), (float)(by + bh),
+               LsColor(r, g, 0x20));
+    }
+
+    // footer bar
+    LsRect(gs, 0, 404, 640, 448, LsColor(0, 0, 0x78));
+    LsRect(gs, 0, 402, 640, 404, LsColor(0xA8, 0xA8, 0xA8));
+    const char *foot = "PLEASE WAIT - LOADING GAME DATA";
+    LsText(gs, (640 - LsTextWidth(foot, 2)) / 2, 418, 2, LsColor(0xFF, 0xFF, 0xFF), foot);
+
+    gsKit_queue_exec(gs);
+    gsKit_finish();
+    gsKit_sync_flip(gs);
+    self->stateCacheValid = false; // the draws above wrote TEST/ZBUF/SCISSOR behind the render state cache
+}
+#else
+void Ps2LoadScreen(int, const char *) {}
+#endif
 
 void PS2GS::Clear(u32 clearBits)
 {

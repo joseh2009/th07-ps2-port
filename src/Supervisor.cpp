@@ -353,6 +353,7 @@ void AnmManager::ReleaseVertexBuffer()
 {
 }
 
+#include "Ps2LoadScreen.hpp"
 #ifdef __PS2__
 void Ps2BootMark(int idx);
 extern unsigned g_Ps2BootMs[16];
@@ -771,6 +772,7 @@ ZunResult Supervisor::AddedCallback(Supervisor *arg)
     g_Supervisor.gfxDevice->Clear(CLEAR_COLOR_BUFFER);
     g_Supervisor.gfxDevice->SwapBuffers();
     PS2_BOOT_MARK(7);
+    PS2_LOAD(12, "OPENING DATA ARCHIVE");
     if (LoadGameData() != ZUN_SUCCESS)
     {
         return ZUN_ERROR;
@@ -810,16 +812,19 @@ ZunResult Supervisor::AddedCallback(Supervisor *arg)
         arg->midiOutput->ReadFileData(30, "bgm/init.mid");
     }
     PS2_BOOT_MARK(8);
+    PS2_LOAD(18, "LOADING SOUND EFFECTS");
     if (g_SoundPlayer.InitSoundBuffers() != ZUN_SUCCESS)
     {
         g_GameErrorContext.Log("sound: InitSoundBuffers failed, some effects may be missing\n");
     }
     PS2_BOOT_MARK(9);
+    PS2_LOAD(62, "LOADING TEXT AND FONTS");
     if (g_AnmManager->LoadAnms(ANM_FILE_TEXT, "data/text.anm", ANM_OFFSET_TEXT) != ZUN_SUCCESS)
     {
         return ZUN_ERROR;
     }
     PS2_BOOT_MARK(10);
+    PS2_LOAD(68, "LOADING MUSIC DATA");
 
     if (AsciiManager::RegisterChain() != ZUN_SUCCESS)
     {

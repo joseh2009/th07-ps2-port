@@ -2,6 +2,7 @@
 void Ps2HeapLog(const char *where);
 #endif
 #include "SoundPlayer.hpp"
+#include "Ps2LoadScreen.hpp"
 #if defined(__PS2__) && !defined(TH07_PS2_NO_BGM_THREAD)
 #include <kernel.h>
 #include <timer.h>
@@ -892,6 +893,7 @@ ZunResult SoundPlayer::InitSoundBuffers()
 #endif
     for (i = 0; i < ARRAY_SIZE_SIGNED(g_SFXList); i++)
     {
+        PS2_LOAD(18 + i * 44 / ARRAY_SIZE_SIGNED(g_SFXList), "LOADING SOUND EFFECTS");
         if (LoadSound(i, g_SFXList[i]) != ZUN_SUCCESS)
         {
             g_GameErrorContext.Log("error : Sound ファイルが読み込めない データを確認 %s\n",

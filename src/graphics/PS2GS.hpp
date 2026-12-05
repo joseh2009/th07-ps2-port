@@ -12,6 +12,8 @@
 
 class PS2GS : public ZunGraphics
 {
+    friend void Ps2LoadScreen(int percent, const char *label);
+
   public:
     static ZunGraphics *Init();
     ~PS2GS() override
