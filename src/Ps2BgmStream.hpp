@@ -135,24 +135,18 @@ inline bool Ps2BgmStreamStart(Ps2BgmStream *s, FILE *file, uint32_t firstAbs, ui
     return true;
 }
 
-// Copies up to n bytes of the stream. Waits for the reader if the ring is empty; returns fewer than n only at the end of the data.
+// Copies up to n bytes of the stream and NEVER waits: the audio thread must not block on the disk. Returns fewer than n when the
+// ring is empty; s->eof tells whether that is the real end of the data or only the reader being late (the caller then fills
+// silence without advancing the stream).
 inline uint32_t Ps2BgmStreamRead(Ps2BgmStream *s, void *dst, uint32_t n)
 {
     uint8_t *out = (uint8_t *)dst;
     uint32_t total = 0;
-    int waited = 0;
     while (total < n)
     {
         const uint32_t avail = s->head - s->tail;
         if (avail == 0)
-        {
-            if (s->eof || ++waited > 4000) // 4 s: something is wrong, do not hang
-                break;
-            if (waited == 1)
-                s->waits++;
-            usleep(1000);
-            continue;
-        }
+            break;
         Ps2BgmBarrier();
         const uint32_t pos = s->tail % s->ringSize;
         uint32_t take = n - total;
@@ -165,6 +159,8 @@ inline uint32_t Ps2BgmStreamRead(Ps2BgmStream *s, void *dst, uint32_t n)
         s->tail += take;
         total += take;
     }
+    if (total < n && !s->eof)
+        s->waits++;
     return total;
 }
 

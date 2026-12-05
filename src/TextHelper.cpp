@@ -22,6 +22,30 @@
 #define PS2_SPAN(n)
 #endif
 #include "Ps2ShiftJis.hpp"
+#if defined(__PS2__) && !defined(TH07_PS2_NO_FONT_CACHE)
+#include <kernel.h>
+#include <timer.h>
+#define PS2_RW_NOW_US() ((uint32_t)(GetTimerSystemTime() / (kBUSCLK / 1000000)))
+#include "Ps2CachedRW.hpp"
+#define PS2_FONT_CACHE 1
+#endif
+uint32_t g_Ps2FontHits, g_Ps2FontMisses, g_Ps2FontMissUs, g_Ps2FontMaxUs;
+#ifdef PS2_FONT_CACHE
+// msgothic.ttc through a block cache: 8 KB x 32 = 256 KB
+static TTF_Font *Ps2OpenFont(int size)
+{
+    SDL_RWops *rw = Ps2CachedRWFromFile("msgothic.ttc", 8192, 32);
+    if (rw)
+    {
+        TTF_Font *f = TTF_OpenFontRW(rw, 1, size); // closes rw with the font
+        if (f)
+            return f;
+    }
+    return TTF_OpenFont("msgothic.ttc", size);
+}
+#else
+#define Ps2OpenFont(size) TTF_OpenFont("msgothic.ttc", size)
+#endif
 #endif
 
 #include "GameErrorContext.hpp"
@@ -238,7 +262,7 @@ ZunResult TextHelper::CreateTextBuffer()
         return ZUN_ERROR;
     }
 
-    g_Font = TTF_OpenFont("msgothic.ttc", 10);
+    g_Font = Ps2OpenFont(10);
     if (!g_Font)
     {
         g_GameErrorContext.Log("TTF_OpenFont fail : %s\n", TTF_GetError());
@@ -268,7 +292,7 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
 
     if (!g_Font)
     {
-        g_Font = TTF_OpenFont("msgothic.ttc", 10);
+        g_Font = Ps2OpenFont(10);
         if (!g_Font)
         {
             g_GameErrorContext.Fatal("TTF_OpenFont fail : %s\n", TTF_GetError());

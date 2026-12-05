@@ -629,7 +629,7 @@ void ps2audio_thread_start()
         mainPrio = 10;
     }
     g_audPrio = mainPrio - 2;
-    g_Ps2ReaderPrio = mainPrio - 1;
+    g_Ps2ReaderPrio = mainPrio - 3; // above the audio thread: it must never be starved by it
     g_Ps2AudMainPrio = mainPrio;
     g_Ps2AudPrio = g_audPrio;
     g_threadQuit = false;

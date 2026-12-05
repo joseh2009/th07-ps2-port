@@ -50,7 +50,13 @@ int main(int argc, char **argv)
         }
         uint32_t n = 1 + rnd() % ((rnd() % 4 == 0) ? 20000 : 2048);
         if (rnd() % 20 == 0) usleep(3000); // slow consumer: the reader fills the ring and waits
-        uint32_t g = Ps2BgmStreamRead(&st, a.data(), n);
+        // the read no longer waits: poll like the audio thread does on its next callback (silence is not consumed)
+        uint32_t g = 0;
+        for (int tries = 0; g < n && tries < 20000; tries++)
+        {
+            g += Ps2BgmStreamRead(&st, (uint8_t *)a.data() + g, n - g);
+            if (g < n) { if (st.eof) break; usleep(200); }
+        }
         ref.read(b.data(), n);
         if (neg && i == 1000) a[0] ^= 1;
         if (g != n || memcmp(a.data(), b.data(), n) != 0) bad++;

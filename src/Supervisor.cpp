@@ -101,6 +101,7 @@ extern int g_Ps2AudMainPrio, g_Ps2AudPrio;
 extern int g_Ps2AudQMin;
 void Ps2AudioStatsReset();
 void Ps2BgmStats(u32 *reads, u32 *maxUs, u32 *totalUs, u32 *waits);
+extern uint32_t g_Ps2FontHits, g_Ps2FontMisses, g_Ps2FontMissUs, g_Ps2FontMaxUs;
 void Ps2BgmStatsReset();
 #endif
 // The most expensive chain callbacks of the last interval, in ms per frame, for the panel.
@@ -1244,7 +1245,7 @@ LAB_00439350:
                     sp = Ps2SpanStat{nullptr, 0};
 #endif
 #ifndef TH07_PS2_NO_BGM_THREAD
-                Ps2BgmStatsReset();
+                Ps2BgmStatsReset(); g_Ps2FontHits = g_Ps2FontMisses = g_Ps2FontMissUs = g_Ps2FontMaxUs = 0;
 #endif
                 Ps2AudioStatsReset(); // the audio numbers count from the moment the panel is switched on (or off)
 #endif
@@ -1333,7 +1334,7 @@ LAB_00439350:
                     {
                         u32 rd, mx, tot, wt;
                         Ps2BgmStats(&rd, &mx, &tot, &wt);
-                        sprintf(s_Diag[27], "BGM IO n %u max %u ms tot %u ms wait %u", rd, mx / 1000, tot / 1000, wt);
+                        sprintf(s_Diag[27], "BGM n %u max %u wait %u FNT h %u m %u max %u ms", rd, mx / 1000, wt, g_Ps2FontHits, g_Ps2FontMisses, g_Ps2FontMaxUs / 1000);
                     }
 #else
                     sprintf(s_Diag[27], "bgm read max %u us", g_Ps2AudBgmMaxUs);

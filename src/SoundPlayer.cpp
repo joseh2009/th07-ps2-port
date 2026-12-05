@@ -147,6 +147,19 @@ static ma_result ThBgmDataSource_read(ma_data_source *pDataSource, void *pFrames
             }
         }
 
+#ifdef PS2_BGM_THREAD
+        if (pBgm->stream && !pBgm->isMemory && bytesActuallyRead < bytesToReadThisStep && !pBgm->stream->eof)
+        {
+            // The reader thread is late (slow disk). Play silence for the rest of this request and keep the position of the
+            // music: what was not read is not consumed, so the music resumes where it stopped instead of ending.
+            ma_uint64 got = bytesActuallyRead / frameSize;
+            totalFramesRead += got;
+            pBgm->segmentBytesRemaining -= (u32)(got * frameSize);
+            memset(pByteOut + totalFramesRead * frameSize, 0, (size_t)((frameCount - totalFramesRead) * frameSize));
+            totalFramesRead = frameCount;
+            break;
+        }
+#endif
         if (bytesActuallyRead == 0)
         {
             break;
@@ -414,11 +427,11 @@ static bool ThBgmDataSource_init_file(ThBgmDataSource *pBgm, const char *path, T
     fseek(pBgm->file, g_SoundPlayer.bgmSeekOffset + pFmt->startOffset, SEEK_SET);
 #ifdef PS2_BGM_THREAD
     {
-        // 4 blocks of 16 KB: about 370 ms of sound ahead. If the thread cannot start the file is read as before.
+        // 12 blocks of 16 KB: about 1.1 s of sound ahead. If the thread cannot start the file is read as before.
         const u32 base = g_SoundPlayer.bgmSeekOffset + pFmt->startOffset;
         Ps2BgmStream *st = new Ps2BgmStream;
         if (Ps2BgmStreamStart(st, pBgm->file, base, pFmt->totalLength, base + pFmt->introLength,
-                              pFmt->totalLength - pFmt->introLength, 16 * 1024, 4))
+                              pFmt->totalLength - pFmt->introLength, 16 * 1024, 12))
             pBgm->stream = st;
         else
             delete st;
