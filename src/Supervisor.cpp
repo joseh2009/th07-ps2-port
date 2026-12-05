@@ -1189,7 +1189,12 @@ void Supervisor::DrawFpsCounter(i32 param_1)
     }
 
 LAB_00439350:
+#if defined(__PS2__) && defined(TH07_PS2_AUDIO_PROFILE)
+    // diagnostic builds: the panel (and the R3 toggle) also work in the ending and credits
+    if (param_1 != 0)
+#else
     if (!g_Supervisor.isInEnding && param_1 != 0)
+#endif
     {
         fpsCounterPos.x = 512.0f;
         fpsCounterPos.y = 464.0f;
