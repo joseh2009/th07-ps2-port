@@ -2,6 +2,28 @@
 void Ps2HeapLog(const char *where);
 #endif
 #include "SoundPlayer.hpp"
+#include "Ps2LoadScreen.hpp"
+#if defined(__PS2__) && !defined(TH07_PS2_NO_BGM_THREAD)
+#include <kernel.h>
+#include <timer.h>
+#define PS2_BGM_NOW_US() ((uint32_t)(GetTimerSystemTime() * 1000u / (kBUSCLK / 1000u)))
+extern int g_Ps2ReaderPrio; // ps2audio.cpp: just above the main thread, so the reader is not starved
+#include <kernel.h>
+#define PS2_BGM_READER_INIT() \
+    do \
+    { \
+        if (g_Ps2ReaderPrio > 0) \
+            ChangeThreadPriority(GetThreadId(), g_Ps2ReaderPrio); \
+    } while (0)
+static inline int Ps2ThreadPrio()
+{
+    ee_thread_status_t st;
+    return ReferThreadStatus(GetThreadId(), &st) >= 0 ? st.current_priority : -1;
+}
+#define PS2_BGM_THREAD_PRIO() Ps2ThreadPrio()
+#include "Ps2BgmStream.hpp"
+#define PS2_BGM_THREAD 1
+#endif
 
 #include <cstdio>
 
@@ -69,10 +91,13 @@ static ma_result ThBgmDataSource_read(ma_data_source *pDataSource, void *pFrames
             {
                 if (pBgm->file)
                 {
-                    fseek(pBgm->file,
-                          g_SoundPlayer.bgmSeekOffset + pBgm->pFmt->startOffset +
-                              pBgm->pFmt->introLength,
-                          SEEK_SET);
+#ifdef PS2_BGM_THREAD
+                    if (!pBgm->stream) // the reader thread loops the stream itself
+#endif
+                        fseek(pBgm->file,
+                              g_SoundPlayer.bgmSeekOffset + pBgm->pFmt->startOffset +
+                                  pBgm->pFmt->introLength,
+                              SEEK_SET);
                     pBgm->currentOffset = pBgm->pFmt->introLength;
                 }
             }
@@ -117,12 +142,31 @@ static ma_result ThBgmDataSource_read(ma_data_source *pDataSource, void *pFrames
         {
             if (pBgm->file)
             {
-                bytesActuallyRead = fread(pByteOut + (totalFramesRead * frameSize), 1,
-                                          (size_t)bytesToReadThisStep, pBgm->file);
+#ifdef PS2_BGM_THREAD
+                if (pBgm->stream)
+                    bytesActuallyRead = Ps2BgmStreamRead(pBgm->stream, pByteOut + (totalFramesRead * frameSize),
+                                                         (u32)bytesToReadThisStep);
+                else
+#endif
+                    bytesActuallyRead = fread(pByteOut + (totalFramesRead * frameSize), 1,
+                                              (size_t)bytesToReadThisStep, pBgm->file);
                 pBgm->currentOffset += (u32)bytesActuallyRead;
             }
         }
 
+#ifdef PS2_BGM_THREAD
+        if (pBgm->stream && !pBgm->isMemory && bytesActuallyRead < bytesToReadThisStep && !pBgm->stream->eof)
+        {
+            // The reader thread is late (slow disk). Play silence for the rest of this request and keep the position of the
+            // music: what was not read is not consumed, so the music resumes where it stopped instead of ending.
+            ma_uint64 got = bytesActuallyRead / frameSize;
+            totalFramesRead += got;
+            pBgm->segmentBytesRemaining -= (u32)(got * frameSize);
+            memset(pByteOut + totalFramesRead * frameSize, 0, (size_t)((frameCount - totalFramesRead) * frameSize));
+            totalFramesRead = frameCount;
+            break;
+        }
+#endif
         if (bytesActuallyRead == 0)
         {
             break;
@@ -164,9 +208,16 @@ static ma_result ThBgmDataSource_seek(ma_data_source *pDataSource, ma_uint64 fra
         pBgm->currentOffset = (u32)targetByteOffset;
         if (!pBgm->isMemory && pBgm->file)
         {
-            fseek(pBgm->file,
-                  g_SoundPlayer.bgmSeekOffset + pBgm->pFmt->startOffset + pBgm->currentOffset,
-                  SEEK_SET);
+#ifdef PS2_BGM_THREAD
+            if (pBgm->stream)
+                Ps2BgmStreamSeek(pBgm->stream,
+                                 g_SoundPlayer.bgmSeekOffset + pBgm->pFmt->startOffset + pBgm->currentOffset,
+                                 pBgm->pFmt->totalLength - pBgm->currentOffset);
+            else
+#endif
+                fseek(pBgm->file,
+                      g_SoundPlayer.bgmSeekOffset + pBgm->pFmt->startOffset + pBgm->currentOffset,
+                      SEEK_SET);
         }
         pBgm->segmentBytesRemaining = pBgm->pFmt->totalLength - pBgm->currentOffset;
     }
@@ -187,9 +238,16 @@ static ma_result ThBgmDataSource_seek(ma_data_source *pDataSource, ma_uint64 fra
         pBgm->currentOffset = (u32)finalByteOffset;
         if (!pBgm->isMemory && pBgm->file)
         {
-            fseek(pBgm->file,
-                  g_SoundPlayer.bgmSeekOffset + pBgm->pFmt->startOffset + pBgm->currentOffset,
-                  SEEK_SET);
+#ifdef PS2_BGM_THREAD
+            if (pBgm->stream)
+                Ps2BgmStreamSeek(pBgm->stream,
+                                 g_SoundPlayer.bgmSeekOffset + pBgm->pFmt->startOffset + pBgm->currentOffset,
+                                 (u32)(loopEnd - pBgm->currentOffset));
+            else
+#endif
+                fseek(pBgm->file,
+                      g_SoundPlayer.bgmSeekOffset + pBgm->pFmt->startOffset + pBgm->currentOffset,
+                      SEEK_SET);
         }
         pBgm->segmentBytesRemaining = (u32)(loopEnd - pBgm->currentOffset);
     }
@@ -244,7 +302,11 @@ static ma_result ThBgmDataSource_get_cursor(ma_data_source *pDataSource, ma_uint
     }
     else
     {
-        if (pBgm->file)
+        if (pBgm->file && pBgm->stream)
+        {
+            *pCursor = pBgm->currentOffset / frameSize; // the file position is the reader's, not the playing one
+        }
+        else if (pBgm->file)
         {
             long pos = ftell(pBgm->file);
             long baseOffset = g_SoundPlayer.bgmSeekOffset + pBgm->pFmt->startOffset;
@@ -300,8 +362,47 @@ static void InitBgmData(ThBgmDataSource *pBgm, ThBgmFormat *pFmt)
 // few big reads from the disk instead of one synchronous read per mixer step (PS2 only).
 #define TH07_BGM_FILE_BUFFER_SIZE (32 * 1024)
 
+#if defined(__PS2__) && !defined(TH07_PS2_NO_BGM_TIMING)
+// Diagnostic only, no behaviour change: how long the steps of a music change block the main thread, to find the
+// hitch heard when a track is changed or left. Printed to the console as "bgm <step>: N ms". Removed by
+// TH07_PS2_NO_BGM_TIMING.
+#include <SDL2/SDL_timer.h>
+#include "Ps2Timing.hpp"
+#ifdef TH07_PS2_AUDIO_PROFILE
+// the same step also goes to the R3 panel (the console lines were never seen in the log); ms -> bus clock ticks
+#define PS2_SPAN_RECORD_MS(n, ms) Ps2SpanRecord((n), (u64)(ms) * (u64)kBUSCLK / 1000u)
+#else
+#define PS2_SPAN_RECORD_MS(n, ms) ((void)0)
+#endif
+struct BgmStepTimer
+{
+    const char *name;
+    u64 start;
+    explicit BgmStepTimer(const char *n) : name(n), start(SDL_GetTicks64()) {}
+    ~BgmStepTimer()
+    {
+        PS2_SPAN_RECORD_MS(name, (unsigned)(SDL_GetTicks64() - start));
+        printf("bgm %s: %u ms\n", name, (unsigned)(SDL_GetTicks64() - start));
+        fflush(stdout); // the lines were not seen in the console log: do not leave them in a stdio buffer
+    }
+};
+#define BGM_CAT2(a, b) a##b
+#define BGM_CAT(a, b) BGM_CAT2(a, b)
+#define BGM_STEP(n) BgmStepTimer BGM_CAT(bgmStepTimer_, __LINE__)(n)
+#else
+#define BGM_STEP(n) ((void)0)
+#endif
+
 static void ThBgmDataSource_closeFile(ThBgmDataSource *pBgm)
 {
+#ifdef PS2_BGM_THREAD
+    if (pBgm->stream)
+    {
+        Ps2BgmStreamStop(pBgm->stream); // before fclose: the thread is the one using the file
+        delete pBgm->stream;
+        pBgm->stream = NULL;
+    }
+#endif
     if (pBgm->file)
     {
         fclose(pBgm->file);
@@ -331,6 +432,18 @@ static bool ThBgmDataSource_init_file(ThBgmDataSource *pBgm, const char *path, T
 #endif
 
     fseek(pBgm->file, g_SoundPlayer.bgmSeekOffset + pFmt->startOffset, SEEK_SET);
+#ifdef PS2_BGM_THREAD
+    {
+        // 12 blocks of 16 KB: about 1.1 s of sound ahead. If the thread cannot start the file is read as before.
+        const u32 base = g_SoundPlayer.bgmSeekOffset + pFmt->startOffset;
+        Ps2BgmStream *st = new Ps2BgmStream;
+        if (Ps2BgmStreamStart(st, pBgm->file, base, pFmt->totalLength, base + pFmt->introLength,
+                              pFmt->totalLength - pFmt->introLength, 16 * 1024, 12))
+            pBgm->stream = st;
+        else
+            delete st;
+    }
+#endif
 
     ma_data_source_config config = ma_data_source_config_init();
     config.vtable = &g_ThBgmDataSourceVtable;
@@ -616,10 +729,12 @@ ZunResult SoundPlayer::StartBGM(const char *path)
 
 ZunResult SoundPlayer::ReopenBGM(const char *name)
 {
+    BGM_STEP("reopen total");
     i32 fmtIdx = GetFmtIndexByName(name);
     StopBGM();
 
     this->bgmDataSource = new ThBgmDataSource;
+    BGM_STEP("reopen after stop (open file + start stream)");
     if (!ThBgmDataSource_init_file(this->bgmDataSource, this->bgmArchivePath,
                                    &this->bgmFmtData[fmtIdx]))
     {
@@ -665,6 +780,7 @@ ZunResult SoundPlayer::PreloadBGM(i32 idx, const char *path)
         return ZUN_SUCCESS;
     }
 
+    BGM_STEP("preload total");
     SAFE_FREE(this->bgmPreloadData[idx]);
     Supervisor::DebugPrint("Streming BGM PreLoad %d\n", idx);
     file = fopen(this->bgmArchivePath, "rb");
@@ -714,6 +830,7 @@ ZunResult SoundPlayer::LoadBGM(i32 idx)
     {
         return ZUN_ERROR;
     }
+    BGM_STEP("load (preloaded) total");
     Supervisor::DebugPrint("Streming BGM Load no %d\n", idx);
     StopBGM();
 
@@ -742,6 +859,7 @@ ZunResult SoundPlayer::LoadBGM(i32 idx)
 
 void SoundPlayer::StopBGM()
 {
+    BGM_STEP("stop");
     if (this->backgroundMusic)
     {
         Supervisor::DebugPrint("Streming BGM stop\n");
@@ -775,6 +893,7 @@ ZunResult SoundPlayer::InitSoundBuffers()
 #endif
     for (i = 0; i < ARRAY_SIZE_SIGNED(g_SFXList); i++)
     {
+        PS2_LOAD(18 + i * 44 / ARRAY_SIZE_SIGNED(g_SFXList), "SOUND FX");
         if (LoadSound(i, g_SFXList[i]) != ZUN_SUCCESS)
         {
             g_GameErrorContext.Log("error : Sound ファイルが読み込めない データを確認 %s\n",
@@ -1093,3 +1212,31 @@ void SoundPlayer::PushCommand(AudioOpcode opcode, i32 arg1, const char *arg2)
     }
     Supervisor::DebugPrint("Sound Que Add %d\n", opcode);
 }
+
+#ifdef PS2_BGM_THREAD
+// For the R3 panel: reads done by the read-ahead thread, the longest one and the total time (microseconds), and how
+// many times the main thread had to wait for data
+void Ps2BgmStats(u32 *reads, u32 *maxUs, u32 *totalUs, u32 *waits)
+{
+    const Ps2BgmStream *st = g_SoundPlayer.bgmDataSource ? g_SoundPlayer.bgmDataSource->stream : NULL;
+    *reads = st ? st->reads : 0;
+    *maxUs = st ? st->maxUs : 0;
+    *totalUs = st ? st->totalUs : 0;
+    *waits = st ? st->waits : 0;
+}
+void Ps2BgmDiag(int *prio, int *state, u32 *loops)
+{
+    const Ps2BgmStream *st = g_SoundPlayer.bgmDataSource ? g_SoundPlayer.bgmDataSource->stream : NULL;
+    *prio = st ? st->rdPrio : -9;
+    *state = st ? st->rdState : -9;
+    *loops = st ? st->rdLoops : 0;
+}
+u32 Ps2BgmFirstMs() { const Ps2BgmStream *st = g_SoundPlayer.bgmDataSource ? g_SoundPlayer.bgmDataSource->stream : NULL; return st ? st->firstUs / 1000 : 0; }
+u32 Ps2BgmQueuedKB() { const Ps2BgmStream *st = g_SoundPlayer.bgmDataSource ? g_SoundPlayer.bgmDataSource->stream : NULL; return st ? (st->head - st->tail) / 1024 : 0; }
+void Ps2BgmStatsReset()
+{
+    Ps2BgmStream *st = g_SoundPlayer.bgmDataSource ? g_SoundPlayer.bgmDataSource->stream : NULL;
+    if (st)
+        st->reads = st->maxUs = st->totalUs = st->waits = 0;
+}
+#endif

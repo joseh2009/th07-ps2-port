@@ -1,42 +1,62 @@
-# th07
+# Touhou 7 (Perfect Cherry Blossom) para PlayStation 2
 
-A cross-platform port of 東方妖々夢　～ Perfect Cherry Blossom 1.00b by Team Shanghai Alice using SDL2 and OpenGL ES.
+Port experimental de 東方妖々夢 ～ Perfect Cherry Blossom 1.00b para o PlayStation 2, feito em cima da decompilação portável
+[`some100/th07`](https://github.com/some100/th07) (SDL2) com ps2dev, ps2sdk e gsKit. A lógica do jogo não é alterada:
+movimento, colisão, RNG, replay e padrões ficam como no original. Só mudam o desenho, os buffers, o áudio e a sincronização.
 
-This is the portable branch of the Touhou 7 decompilation. Unless you're looking specifically for an attempted cross-platform port of th07, you probably want the [main branch](https://github.com/some100/th07/tree/main). 
+**Este repositório não contém dados do jogo** (`th07.dat`, `thbgm.dat`, `msgothic.ttc`). Você precisa da sua própria cópia legítima.
+Os arquivos `*.dat` e `msgothic.ttc` estão no `.gitignore`.
 
-This is a drop-in replacement for the original Touhou 7 binary that plays identically to the original, but is more portable to other platforms outside of Windows. As a result, the actual behavior was kept as unchanged as possible. For an even more portable and featureful port, see the [reallyportable branch](https://github.com/some100/th07/tree/reallyportable).
+## Estado atual
 
-There are a few bugs/incompatibilities though, namely:
+Testado em um PS2 real (fotos da TV e do painel de diagnóstico R3). Resumo e medições: [docs/ESTADO_ATUAL.md](docs/ESTADO_ATUAL.md).
 
-* You cannot load into stages on big endian machines. This is because the way ecl files, stg files, etc. are loaded in the original game is not endian independent, resulting in it breaking on any system not on little endian.
-* Text rendering looks off. To be clear it does "work" but the text looks too big.
-* Some features that the original game had, like 16 bit color mode, midi output, etc. are outright unimplemented. This may or may not be "fixed" later, but the focus currently is to produce a playable game.
+- Versão estável recomendada: a **v34** (30 fps, menu L3, boot curto, balas mais leves). Os comandos para compilar estão abaixo.
+- Várias opções ainda não foram rodadas no console; a tabela de opções em inglês diz o status de cada uma:
+  [README-PS2.md](README-PS2.md).
 
-Work is currently being done to transition the game over to being more platform-independent.
+## Como compilar
 
-## Building
+Precisa do toolchain ps2dev (com SDL2, SDL2_ttf, SDL2_image, freetype, libpng, libjpeg e zlib das ps2sdk-ports).
 
-### Dependencies
+    export PS2DEV=/usr/local/ps2dev PS2SDK=$PS2DEV/ps2sdk GSKIT=$PS2DEV/gsKit
+    export PATH=$PATH:$PS2DEV/bin:$PS2DEV/ee/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin
 
-* cmake
-* SDL2 (SDL2, SDL2_ttf, and SDL2_image)
-* OpenGL ES 3.0+
-* A compiler that supports C++17
-* A little endian machine
+    # plain: a versão para jogar
+    make -f Makefile.ps2 clean && make -f Makefile.ps2 -j8 DEFS="TH07_PS2_FRAMESKIP=1 TH07_PS2_DEVMENU"
 
-Run cmake on this repo, then build with whatever generator you chose.
+    # profile: igual à plain, mais as páginas do painel R3 (medição)
+    make -f Makefile.ps2 clean && make -f Makefile.ps2 -j8 DEFS="TH07_PS2_FRAMESKIP=1 TH07_PS2_DEVMENU TH07_PS2_AUDIO_PROFILE"
 
-You will also need to add a copy of `msgothic.ttc` into your game directory if you are not running this on Windows or otherwise don't have the "ＭＳ ゴシック" font installed.
+Regras: rode sempre `clean` antes (o Makefile não rastreia dependências de cabeçalhos) e **não** use `TECHDEMO=1` em build com menu
+(ele inicia direto na demonstração). Coloque o `th07.elf` ao lado dos seus dados do jogo e rode.
 
-## Todo
+## Estrutura do repositório
 
-* Try to get the text rendering closer to the original
-* Make the game endian independent
+| Pasta / arquivo | Conteúdo |
+|---|---|
+| `src/` | Código do jogo; arquivos do PS2: `graphics/PS2GS.*` (backend da GS), `ps2audio.*`, `ps2boot.cpp`, `Ps2*.hpp` |
+| `Makefile.ps2` | Build do PS2 (a opção `DEFS` liga as chaves `TH07_PS2_*`) |
+| `README-PS2.md` | Tabela de opções `TH07_PS2_*` (em inglês), limitações e créditos |
+| `docs/` | Documentação em português: estado atual, changelog, tutorial, referências, histórico |
+| `tools/` | Testes de host (compilam no PC) e scripts de build A/B |
+| `experimentos/` | Arquivo histórico: pacotes, patches, logs e comparativos da fase `otim-2` |
+| `CMakeLists.txt` | Build portável original (SDL2/OpenGL ES) |
 
-## Credits
+## Branches
 
-* The earlier [decompilation for th06](https://github.com/GensokyoClub/th06), used as a source of shared types, function names, file names, source organization, basically everything. Because EoSD and PCB are so similar architecturally, the pre-existing th06 decompilation could be used as a direct reference for reverse engineering th07.
+- `main`: código mais recente do port PS2 e a documentação (esta organização).
+- `ps2-otim-3`: histórico de trabalho da versão atual (a mesma árvore de código que `main`).
+- `ps2-otim-2`, `ps2-port`, `pacote-final`: marcos antigos, mantidos para consulta.
 
-* The [decompilation for th08](https://github.com/GensokyoClub/th08) for the complete and actually readable LZSS implementation. Basically nothing changed from th07 to th08 at least in this regard, so it made it much simpler.
+## Créditos
 
-* EstexNT for porting the [var_order pragma](https://gist.github.com/EstexNT/e98a1384b906a3eedaaa3eeb7e58cd9d) to MSVC 7, which is used extensively throughout this project.
+Todo o trabalho de decompilação é de outras pessoas; veja a lista completa em [docs/REFERENCIAS.md](docs/REFERENCIAS.md) e
+em [README-PS2.md](README-PS2.md): `some100/th07`, `N0zoM1z0/th07`, GensokyoClub (th06, th08), ps2dev e os ports de th06 para PS2
+(`sammwyy/th06-ps2`, `makmal0962/th06-ps2`). Touhou Project é de ZUN (Team Shanghai Alice).
+
+## Sobre o README original
+
+A decompilação portável original (SDL2/OpenGL ES) tem este aviso: no texto antigo, a ordem de bytes big endian não é suportada,
+o texto aparece maior que o original e alguns recursos (cor de 16 bits, saída MIDI) não existem. No PS2 a cor é de 16 bits
+por padrão e a saída MIDI não é usada. Veja o histórico do git para o texto completo do README antigo.

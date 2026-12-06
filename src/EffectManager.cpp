@@ -710,7 +710,9 @@ static inline bool Ps2EffectVisible(const Effect *effect)
     {
         return true;
     }
-    const f32 r = 0.5f * (vm->sprite->widthPx * vm->scale.x + vm->sprite->heightPx * vm->scale.y) +
+    // Absolute sizes (flipped sprites have a negative scale) and the full size, not half: top-left anchored sprites
+    // extend a whole width and height from their position.
+    const f32 r = fabsf(vm->sprite->widthPx * vm->scale.x) + fabsf(vm->sprite->heightPx * vm->scale.y) +
                   TH07_PS2_EFFECT_CULL_MARGIN;
     const f32 x = effect->pos.x;
     const f32 y = effect->pos.y;

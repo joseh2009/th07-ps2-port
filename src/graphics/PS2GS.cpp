@@ -3,6 +3,7 @@
 #include "AnmManager.hpp"
 #include "GameErrorContext.hpp"
 #include "GameWindow.hpp"
+#include "Ps2LoadScreen.hpp"
 #include "Supervisor.hpp"
 
 #include <algorithm>
@@ -18,12 +19,24 @@
 #include <kernel.h>
 #include <malloc.h>
 
+#ifndef TH07_PS2_NO_LOAD_SCREEN
+static PS2GS *g_LoadSelf = nullptr; // for Ps2LoadScreen, defined further down
+#endif
+
 // Framebuffer depth. 16 bit (with dithering) leaves ~1.2 MB more VRAM for textures than 32 bit.
 // Build with -DTH07_PS2_CT32 to get a 32 bit framebuffer instead.
 #ifdef TH07_PS2_CT32
 #define TH07_FB_PSM GS_PSM_CT32
 #else
 #define TH07_FB_PSM GS_PSM_CT16
+#endif
+
+// Texture filter. Bilinear costs the GS extra time on every textured pixel; TH07_PS2_NEAREST_FILTER uses point sampling
+// (test build: sprites drawn scaled or rotated look blockier, 1:1 sprites look the same).
+#ifdef TH07_PS2_NEAREST_FILTER
+#define TH07_PS2_TEX_FILTER GS_FILTER_NEAREST
+#else
+#define TH07_PS2_TEX_FILTER GS_FILTER_LINEAR
 #endif
 
 // Everything is uploaded as RGBA32 (alpha scaled to the GS range 0..128)
@@ -51,6 +64,15 @@ unsigned g_Ps2TexCount = 0;
 // Binds: texture binds in batches. Upload: bytes of texel data written into EE RAM (CT16 = 2 bytes, CT32 = 4).
 u32 g_Ps2BindsThisFrame = 0, g_Ps2BindsLastFrame = 0;
 u32 g_Ps2UploadThisFrame = 0, g_Ps2UploadLastFrame = 0;
+// Bumped every time the draw queue is sent to the GS. A texture drawn in the current epoch is still read by queued
+// upload packets, so its memory must not be freed or rewritten until the queue has run.
+static u32 g_QueueEpoch = 1;
+static void Ps2RunQueue(GSGLOBAL *g)
+{
+    gsKit_queue_exec(g);
+    gsKit_finish();
+    g_QueueEpoch++;
+}
 bool g_Ps2TexAllocFailed = false; // set when a texture could not be allocated; AnmManager turns it into a load error
 static bool g_Ps2NextTexture16 = false; // one-shot: the next SetTextureImage stores A1B5G5R5 (CT16), half the RAM
 
@@ -203,11 +225,16 @@ ZunGraphics *PS2GS::Init()
         gsKit_finish();
         gsKit_sync_flip(gs);
     }
-#ifndef TH07_PS2_NO_BOOT_FLASH
+#if !defined(TH07_PS2_NO_BOOT_FLASH) && defined(TH07_PS2_NO_LOAD_SCREEN)
     for (int i = 0; i < 90; i++)
         gsKit_vsync_wait();
 #endif
 
+#ifndef TH07_PS2_NO_LOAD_SCREEN
+    g_LoadSelf = self;
+    Ps2LoadScreen(2, "VIDEO");
+    Ps2LoadScreen(2, "VIDEO"); // both frame buffers
+#endif
     self->clipVerts.reserve(1024);
     self->texBatch.reserve(kMaxBatchVerts);
     self->uvBatch.reserve(kMaxBatchVerts);
@@ -385,10 +412,23 @@ void PS2GS::Disable(Capabilities cap)
     }
 }
 
+// Sprites still waiting in AnmManager's vertex buffer have not reached this backend yet, so FlushPending does not cover
+// them: without this they are drawn later with the NEW state. The GLES backend submits them first in these three
+// setters, and AnmManager relies on that when a sprite changes blend mode or depth write. Opt-in until it is checked
+// on console: define TH07_PS2_BLEND_FLUSH. Risk: more, smaller batches where blend modes alternate (EE and GS time).
+static inline void Ps2FlushSprites()
+{
+#ifdef TH07_PS2_BLEND_FLUSH
+    if (g_AnmManager && g_AnmManager->spritesToDraw != 0)
+        g_AnmManager->Flush();
+#endif
+}
+
 void PS2GS::SetBlendMode(BlendMode srcMode, BlendMode dstMode)
 {
     if (blendSrc == srcMode && blendDst == dstMode)
         return;
+    Ps2FlushSprites();
     FlushPending();
     blendSrc = srcMode;
     blendDst = dstMode;
@@ -398,6 +438,7 @@ void PS2GS::SetDepthMask(bool enable)
 {
     if (depthMask == enable)
         return;
+    Ps2FlushSprites();
     FlushPending();
     depthMask = enable;
 }
@@ -406,6 +447,7 @@ void PS2GS::SetDepthFunc(DepthFunc func)
 {
     if (depthFunc == func)
         return;
+    Ps2FlushSprites();
     FlushPending();
     depthFunc = func;
 }
@@ -451,6 +493,7 @@ void PS2GS::ApplyRenderState()
         if ((u8 *)q->pool_max[q->dbuf] - (u8 *)q->pool_cur < 64 * 1024)
         {
             gsKit_queue_exec(gs);
+            g_QueueEpoch++;
         }
     }
 
@@ -538,6 +581,155 @@ void PS2GS::ApplyRenderState()
     stateCacheValid = PS2_STATE_CACHE != 0;
 }
 
+
+// ------------------------------------------------------------------------------------------------
+// Start-up loading screen (BIOS style). Drawn straight into the GS with a built-in 5x7 font, so it works before the
+// game has any texture or text loaded. TH07_PS2_NO_LOAD_SCREEN removes it.
+// ------------------------------------------------------------------------------------------------
+#ifndef TH07_PS2_NO_LOAD_SCREEN
+static bool g_LoadScreenDone = false;
+static bool g_LoadOverlay = false; // true: draw the bar over the game's own loading image instead of a black screen
+
+// 5x7 glyphs, one byte per column (bit 0 = top row), ASCII 0x20..0x5A
+static const unsigned char kGlyph[59][5] = {
+    {0, 0, 0, 0, 0}, {0, 0, 0x5F, 0, 0}, {0, 7, 0, 7, 0}, {0x14, 0x7F, 0x14, 0x7F, 0x14}, {0x24, 0x2A, 0x7F, 0x2A, 0x12},
+    {0x23, 0x13, 8, 0x64, 0x62}, {0x36, 0x49, 0x56, 0x20, 0x50}, {0, 8, 7, 3, 0}, {0, 0x1C, 0x22, 0x41, 0},
+    {0, 0x41, 0x22, 0x1C, 0}, {0x2A, 0x1C, 0x7F, 0x1C, 0x2A}, {8, 8, 0x3E, 8, 8}, {0, 0x80, 0x70, 0x30, 0},
+    {8, 8, 8, 8, 8}, {0, 0, 0x60, 0x60, 0}, {0x20, 0x10, 8, 4, 2}, {0x3E, 0x51, 0x49, 0x45, 0x3E},
+    {0, 0x42, 0x7F, 0x40, 0}, {0x72, 0x49, 0x49, 0x49, 0x46}, {0x21, 0x41, 0x49, 0x4D, 0x33},
+    {0x18, 0x14, 0x12, 0x7F, 0x10}, {0x27, 0x45, 0x45, 0x45, 0x39}, {0x3C, 0x4A, 0x49, 0x49, 0x31},
+    {0x41, 0x21, 0x11, 9, 7}, {0x36, 0x49, 0x49, 0x49, 0x36}, {0x46, 0x49, 0x49, 0x29, 0x1E}, {0, 0, 0x14, 0, 0},
+    {0, 0x40, 0x34, 0, 0}, {0, 8, 0x14, 0x22, 0x41}, {0x14, 0x14, 0x14, 0x14, 0x14}, {0, 0x41, 0x22, 0x14, 8},
+    {2, 1, 0x59, 9, 6}, {0x3E, 0x41, 0x5D, 0x59, 0x4E}, {0x7C, 0x12, 0x11, 0x12, 0x7C}, {0x7F, 0x49, 0x49, 0x49, 0x36},
+    {0x3E, 0x41, 0x41, 0x41, 0x22}, {0x7F, 0x41, 0x41, 0x41, 0x3E}, {0x7F, 0x49, 0x49, 0x49, 0x41},
+    {0x7F, 9, 9, 9, 1}, {0x3E, 0x41, 0x41, 0x51, 0x73}, {0x7F, 8, 8, 8, 0x7F}, {0, 0x41, 0x7F, 0x41, 0},
+    {0x20, 0x40, 0x41, 0x3F, 1}, {0x7F, 8, 0x14, 0x22, 0x41}, {0x7F, 0x40, 0x40, 0x40, 0x40},
+    {0x7F, 2, 0x1C, 2, 0x7F}, {0x7F, 4, 8, 0x10, 0x7F}, {0x3E, 0x41, 0x41, 0x41, 0x3E}, {0x7F, 9, 9, 9, 6},
+    {0x3E, 0x41, 0x51, 0x21, 0x5E}, {0x7F, 9, 0x19, 0x29, 0x46}, {0x26, 0x49, 0x49, 0x49, 0x32}, {3, 1, 0x7F, 1, 3},
+    {0x3F, 0x40, 0x40, 0x40, 0x3F}, {0x1F, 0x20, 0x40, 0x20, 0x1F}, {0x3F, 0x40, 0x38, 0x40, 0x3F},
+    {0x63, 0x14, 8, 0x14, 0x63}, {3, 4, 0x78, 4, 3}, {0x61, 0x59, 0x49, 0x4D, 0x43}};
+
+static u64 LsColor(int r, int g, int b)
+{
+    return GS_SETREG_RGBAQ(r, g, b, 0x80, 0);
+}
+
+static void LsRect(GSGLOBAL *gs, float x1, float y1, float x2, float y2, u64 c)
+{
+    const float sx = (float)gs->Width / 640.0f, sy = (float)gs->Height / 448.0f;
+    gsKit_prim_sprite(gs, x1 * sx, y1 * sy, x2 * sx, y2 * sy, 0, c);
+}
+
+// width of a string in 640x448 units
+static int LsTextWidth(const char *t, int scale)
+{
+    return (int)strlen(t) * 6 * scale - scale;
+}
+
+static void LsText(GSGLOBAL *gs, int x, int y, int scale, u64 c, const char *t)
+{
+    for (; *t; t++, x += 6 * scale)
+    {
+        int ch = (unsigned char)*t;
+        if (ch >= 'a' && ch <= 'z')
+            ch -= 32;
+        if (ch < 0x20 || ch > 0x5A)
+            ch = '?';
+        const unsigned char *g = kGlyph[ch - 0x20];
+        for (int row = 0; row < 7; row++)
+        {
+            int col = 0;
+            while (col < 5)
+            {
+                if (!(g[col] & (1 << row)))
+                {
+                    col++;
+                    continue;
+                }
+                int e = col;
+                while (e < 5 && (g[e] & (1 << row)))
+                    e++;
+                LsRect(gs, (float)(x + col * scale), (float)(y + row * scale), (float)(x + e * scale),
+                       (float)(y + (row + 1) * scale), c);
+                col = e;
+            }
+        }
+    }
+}
+
+void Ps2LoadScreen(int percent, const char *label)
+{
+    PS2GS *self = g_LoadSelf;
+    if (!self || g_LoadScreenDone || !self->gs)
+        return;
+    if (percent >= 100)
+    {
+        g_LoadScreenDone = true; // after this the game draws its own frames (and the bar is gone)
+        g_LoadOverlay = false;
+        percent = 100;
+    }
+    if (percent < 0)
+        percent = 0;
+    GSGLOBAL *gs = self->gs;
+
+    gsKit_set_scissor(gs, GS_SCISSOR_RESET);
+    gs->Test->ATE = 0;
+    gs->Test->ZTST = 1; // ALWAYS
+    gsKit_set_test(gs, 0);
+    if (!g_LoadOverlay)
+        gsKit_clear(gs, LsColor(0, 0, 0));
+
+    // Compact bar in the lower left corner (BIOS style): step name on the left, percentage on the right. The filled part
+    // is a blue gradient that changes colour as the load advances (blue -> cyan -> green).
+    const int bx = 12, by = 412, bw = 240, bh = 26;
+    LsRect(gs, (float)bx, (float)by, (float)(bx + bw), (float)(by + bh), LsColor(0xC0, 0xC0, 0xC0)); // frame
+    LsRect(gs, (float)(bx + 2), (float)(by + 2), (float)(bx + bw - 2), (float)(by + bh - 2), LsColor(0, 0, 0x18));
+    const int fw = (bw - 4) * percent / 100;
+    const int cols = 59; // vertical slices (4 px each), so the fill fades from dark on the left to bright on the right
+    const int sw = (bw - 4) / cols;
+    for (int i = 0; i < cols; i++)
+    {
+        const int x0 = i * sw;
+        if (x0 >= fw)
+            break;
+        const int x1 = (x0 + sw > fw) ? fw : x0 + sw;
+        const int t = percent * 255 / 100;              // overall progress decides the hue
+        const int k = 64 + i * 191 / (cols - 1);        // brightness rises along the bar
+        const int r = 0;
+        const int g = (t < 128 ? t * 2 : 255) * k / 255; // blue -> cyan
+        const int bl = (t < 128 ? 255 : 255 - (t - 128) * 2) * k / 255; // cyan -> green
+        LsRect(gs, (float)(bx + 2 + x0), (float)(by + 2), (float)(bx + 2 + x1), (float)(by + bh - 2),
+               LsColor(r, g, bl < 40 ? 40 : bl));
+        // glossy top half
+        LsRect(gs, (float)(bx + 2 + x0), (float)(by + 2), (float)(bx + 2 + x1), (float)(by + bh / 2),
+               LsColor(r + 0x18, g + 0x18 > 255 ? 255 : g + 0x18, (bl < 40 ? 40 : bl) + 0x18 > 255 ? 255 : (bl < 40 ? 40 : bl) + 0x18));
+    }
+    char pct[16];
+    snprintf(pct, sizeof(pct), "%d%%", percent);
+    // text with a 1 px dark shadow so it reads over both the dark and the filled part
+    const int ty = by + (bh - 14) / 2;
+    const char *lb = label ? label : "LOADING";
+    LsText(gs, bx + 11, ty + 1, 2, LsColor(0, 0, 0), lb);
+    LsText(gs, bx + 10, ty, 2, LsColor(0xFF, 0xFF, 0xFF), lb);
+    LsText(gs, bx + bw - 10 - LsTextWidth(pct, 2) + 1, ty + 1, 2, LsColor(0, 0, 0), pct);
+    LsText(gs, bx + bw - 10 - LsTextWidth(pct, 2), ty, 2, LsColor(0xFF, 0xFF, 0xFF), pct);
+
+    gsKit_queue_exec(gs);
+    gsKit_finish();
+    gsKit_sync_flip(gs);
+    self->stateCacheValid = false; // the draws above wrote TEST/ZBUF/SCISSOR behind the render state cache
+}
+
+void Ps2LoadScreenOverlay()
+{
+    g_LoadScreenDone = false; // re-arm for stage / menu loads
+    g_LoadOverlay = true;
+}
+#else
+void Ps2LoadScreen(int, const char *) {}
+void Ps2LoadScreenOverlay() {}
+#endif
+
 void PS2GS::Clear(u32 clearBits)
 {
     FlushPending();
@@ -574,6 +766,14 @@ void PS2GS::ReleaseTextureMemory(Tex *tex)
 {
     FlushPending();
     PS2_WAIT_FOR_GS();
+    // The queued texture upload points at Mem and is read only when the queue runs. A texture made and freed within
+    // one frame (ending background, title/result images) would be read after free(): grey noise. Run the queue first.
+    // TH07_PS2_NO_QUEUE_BEFORE_FREE restores the old behaviour. Risk: one extra GS wait per such texture per frame.
+#ifndef TH07_PS2_NO_QUEUE_BEFORE_FREE
+    if (tex->queuedEpoch == g_QueueEpoch && gs)
+        Ps2RunQueue(gs);
+#endif
+    tex->queuedEpoch = 0;
     if (tex->alive && gs)
         gsKit_TexManager_free(gs, &tex->gs);
     if (tex->gs.Mem)
@@ -630,6 +830,26 @@ void PS2GS::ConvertAndStore(Tex *tex, i32 x, i32 y, i32 w, i32 h, PixelFormat fm
     const bool ct16 = (tex->gs.PSM == GS_PSM_CT16);
     const u8 *src = (const u8 *)data;
     g_Ps2UploadThisFrame += (u32)w * (u32)h * (ct16 ? 2u : 4u);
+
+#ifndef TH07_PS2_NO_FAST_CONVERT
+    // The common case (RGBA bytes into a 32-bit texture: all JPG backgrounds and the ANM textures) one word per pixel,
+    // without the per-pixel branches below. Same result as PackGS: the colour bytes stay, alpha becomes (a + 1) >> 1.
+    // The general loop took ~33 ms for a 640x480 background on console. TH07_PS2_NO_FAST_CONVERT removes this.
+    if (type == PIXEL_UNSIGNED_BYTE && fmt != PIXEL_RGB && !ct16 && (((uintptr_t)src) & 3) == 0)
+    {
+        for (i32 row = 0; row < h; row++)
+        {
+            const u32 *s = (const u32 *)(src + (size_t)row * w * 4);
+            u32 *d = tex->gs.Mem + (size_t)(y + row) * stride + x;
+            for (i32 i = 0; i < w; i++)
+            {
+                const u32 v = s[i];
+                d[i] = (v & 0x00FFFFFFu) | ((((v >> 24) + 1u) >> 1) << 24);
+            }
+        }
+        return;
+    }
+#endif
 
     for (i32 row = 0; row < h; row++)
     {
@@ -696,6 +916,20 @@ void PS2GS::ConvertAndStore(Tex *tex, i32 x, i32 y, i32 w, i32 h, PixelFormat fm
     }
 }
 
+void PS2GS::FillBlack(Tex *tex, i32 x, i32 y, i32 w, i32 h)
+{
+    const bool ct16 = (tex->gs.PSM == GS_PSM_CT16);
+    g_Ps2UploadThisFrame += (u32)w * (u32)h * (ct16 ? 2u : 4u);
+    for (i32 row = 0; row < h; row++)
+    {
+        const size_t at = (size_t)(y + row) * tex->gs.Width + x;
+        if (ct16)
+            std::fill_n((u16 *)tex->gs.Mem + at, w, (u16)0x8000u); // opaque, as in ConvertAndStore
+        else
+            std::fill_n(tex->gs.Mem + at, w, PackGS(0, 0, 0, 255));
+    }
+}
+
 void PS2GS::SetTextureImage(u32 width, u32 height, PixelFormat fmt, PixelDataType type, const void *data)
 {
     FlushPending();
@@ -733,7 +967,7 @@ void PS2GS::SetTextureImage(u32 width, u32 height, PixelFormat fmt, PixelDataTyp
     tex->gs.Width = w;
     tex->gs.Height = h;
     tex->gs.PSM = psm;
-    tex->gs.Filter = GS_FILTER_LINEAR;
+    tex->gs.Filter = TH07_PS2_TEX_FILTER;
     tex->alive = true;
 
     if (data)
@@ -748,10 +982,19 @@ void PS2GS::SetTextureSubImage(i32 xoffset, i32 yoffset, i32 width, i32 height, 
     FlushPending();
     PS2_WAIT_FOR_GS();
     Tex *tex = boundTexture;
-    if (tex == nullptr || !tex->alive || data == nullptr)
+    if (tex == nullptr || !tex->alive)
         return;
+#ifndef TH07_PS2_NO_QUEUE_BEFORE_FREE
+    // Same hazard as in ReleaseTextureMemory: text lines are rewritten into a texture that earlier draws of this frame
+    // still point at, which shows as new text over old text ("ghosting").
+    if (tex->queuedEpoch == g_QueueEpoch)
+        Ps2RunQueue(gs);
+#endif
 
-    ConvertAndStore(tex, xoffset, yoffset, width, height, PIXEL_RGBA, PIXEL_UNSIGNED_BYTE, data);
+    if (data)
+        ConvertAndStore(tex, xoffset, yoffset, width, height, PIXEL_RGBA, PIXEL_UNSIGNED_BYTE, data);
+    else
+        FillBlack(tex, xoffset, yoffset, width, height); // used by the PS2 screen capture
 
     SyncDCache(tex->gs.Mem, (u8 *)tex->gs.Mem + gsKit_texture_size_ee(tex->gs.Width, tex->gs.Height, tex->gs.PSM));
     gsKit_TexManager_invalidate(gs, &tex->gs);
@@ -861,16 +1104,46 @@ void PS2GS::SetAttributes(ClipVert &o, const InVert &in, bool textured, bool scr
     }
 }
 
-void PS2GS::EmitTriangle(const ClipVert &a, const ClipVert &b, const ClipVert &c, bool textured)
+void PS2GS::EmitTriangle(const ClipVert &a, const ClipVert &b, const ClipVert &c, bool textured, const ClipVert *d)
 {
-    const ClipVert *tri[3] = {&a, &b, &c};
+    const ClipVert *tri[4] = {&a, &b, &c, d};
     // Texel size for the UV form: padded texture size * 16 (the UV register holds 4 fraction bits)
     const bool uvForm = textured && batchUV;
     const f32 uvScaleU = uvForm ? (f32)boundTexture->gs.Width * 16.0f : 0.0f;
     const f32 uvScaleV = uvForm ? (f32)boundTexture->gs.Height * 16.0f : 0.0f;
+    // Read once per triangle: the byte stores into the batch may alias these members, so the compiler would reload
+    // and reconvert them to float for every vertex.
+    const f32 vpX = (f32)viewport.x, vpY = (f32)viewport.y;
+    const f32 vpW = (f32)viewport.width, vpH = (f32)viewport.height;
+    const f32 zMin = viewport.minZ, zRange = viewport.maxZ - viewport.minZ;
 
-    for (int i = 0; i < 3; i++)
+    const auto flushIfFull = [&] {
+        const size_t pending = !textured ? flatBatch.size() : (batchUV ? uvBatch.size() : texBatch.size());
+        if (pending >= (size_t)kMaxBatchVerts)
+            FlushBatch(textured);
+    };
+    // The second triangle of a quad starts with the second and third vertex of the first one: append copies of their
+    // finished packets. The copies are taken before the flush check, which may empty the batch.
+    const auto repeatLastTwo = [&](auto &batch) {
+        const auto second = batch[batch.size() - 2];
+        const auto third = batch.back();
+        flushIfFull();
+        batch.push_back(second);
+        batch.push_back(third);
+    };
+
+    const int vertices = d ? 4 : 3;
+    for (int i = 0; i < vertices; i++)
     {
+        if (i == 3)
+        {
+            if (uvForm)
+                repeatLastTwo(uvBatch);
+            else if (textured)
+                repeatLastTwo(texBatch);
+            else
+                repeatLastTwo(flatBatch);
+        }
         const ClipVert &v = *tri[i];
         // Screen-space vertices have w == 1 (SetPosition, and clipping keeps it at 1), so the divide is skipped.
         const f32 invW = drawScreen ? 1.0f : 1.0f / v.w;
@@ -882,11 +1155,11 @@ void PS2GS::EmitTriangle(const ClipVert &a, const ClipVert &b, const ClipVert &c
         // scaleY is not an integer and sprite edges would land on fractional rows. Neighbouring quads then
         // leave a gap or overlap on a shared edge, which shows as light horizontal lines. Snapping gives
         // shared vertices identical coordinates.
-        const f32 sx = FloorFast((((ndcX + 1.0f) * 0.5f * (f32)viewport.width) + (f32)viewport.x) * scaleX + 0.5f) - 0.5f;
-        const f32 sy = FloorFast((((1.0f - (ndcY + 1.0f) * 0.5f) * (f32)viewport.height) + (f32)viewport.y) * scaleY + 0.5f) - 0.5f;
+        const f32 sx = FloorFast((((ndcX + 1.0f) * 0.5f * vpW) + vpX) * scaleX + 0.5f) - 0.5f;
+        const f32 sy = FloorFast((((1.0f - (ndcY + 1.0f) * 0.5f) * vpH) + vpY) * scaleY + 0.5f) - 0.5f;
 
         // PerspectiveFovLH (ZunMath.hpp) and the 2D projections already produce ndcZ in [0,1] (D3D convention)
-        f32 depth = ndcZ * (viewport.maxZ - viewport.minZ) + viewport.minZ;
+        f32 depth = ndcZ * zRange + zMin;
         depth = std::clamp(depth, 0.0f, 1.0f);
         const int iz = (int)((1.0f - depth) * 65535.0f); // inverted: the GS test is GEQUAL
 
@@ -923,9 +1196,7 @@ void PS2GS::EmitTriangle(const ClipVert &a, const ClipVert &b, const ClipVert &c
         }
     }
 
-    const size_t pending = !textured ? flatBatch.size() : (batchUV ? uvBatch.size() : texBatch.size());
-    if (pending >= (size_t)kMaxBatchVerts)
-        FlushBatch(textured);
+    flushIfFull();
 }
 
 void PS2GS::ClipAndEmit(const ClipVert &a, const ClipVert &b, const ClipVert &c, bool textured)
@@ -996,8 +1267,9 @@ void PS2GS::FlushBatch(bool textured)
         if (uvBatch.empty())
             return;
         ApplyRenderState();
-        boundTexture->gs.Filter = GS_FILTER_LINEAR;
+        boundTexture->gs.Filter = TH07_PS2_TEX_FILTER;
         g_Ps2BindsThisFrame++;
+        boundTexture->queuedEpoch = g_QueueEpoch;
         gsKit_TexManager_bind(gs, &boundTexture->gs);
         gsKit_prim_list_triangle_goraud_texture_uv_3d(gs, &boundTexture->gs, (int)uvBatch.size(), uvBatch.data());
         uvBatch.clear();
@@ -1012,8 +1284,9 @@ void PS2GS::FlushBatch(bool textured)
 
     if (textured)
     {
-        boundTexture->gs.Filter = GS_FILTER_LINEAR;
+        boundTexture->gs.Filter = TH07_PS2_TEX_FILTER;
         g_Ps2BindsThisFrame++;
+        boundTexture->queuedEpoch = g_QueueEpoch;
         gsKit_TexManager_bind(gs, &boundTexture->gs);
         gsKit_prim_list_triangle_goraud_texture_stq_3d(gs, &boundTexture->gs, (int)count, texBatch.data());
         texBatch.clear();
@@ -1027,6 +1300,7 @@ void PS2GS::FlushBatch(bool textured)
 
 void PS2GS::DrawVertices(PrimitiveType type, const InVert *verts, i32 count, bool hasTex, bool screenSpace)
 {
+    constexpr u8 kQuadMark = 2; // in vertNeeded: this vertex starts the repeated half of a sprite quad
     if (count < 3)
         return;
 
@@ -1056,6 +1330,19 @@ void PS2GS::DrawVertices(PrimitiveType type, const InVert *verts, i32 count, boo
     batchUV = uvForm;
     drawScreen = screenSpace;
 
+#ifndef TH07_PS2_NO_QUAD_REUSE
+    // Equal bytes mean equal input to SetPosition and SetAttributes (InVert has no padding)
+    const auto sameBytes = [](const InVert &p, const InVert &q) {
+        static_assert(sizeof(InVert) == 6 * sizeof(u32), "InVert must stay free of padding");
+        u32 x[6], y[6], diff = 0;
+        std::memcpy(x, &p, sizeof(x));
+        std::memcpy(y, &q, sizeof(y));
+        for (int k = 0; k < 6; k++)
+            diff |= x[k] ^ y[k];
+        return diff == 0;
+    };
+#endif
+
     // Pass 1: clip-space position and outcode of every vertex. One matrix product each; no colour or UV work yet.
     clipVerts.resize(count);
     vertCode.resize(count);
@@ -1067,7 +1354,12 @@ void PS2GS::DrawVertices(PrimitiveType type, const InVert *verts, i32 count, boo
 
     // Pass 2: a vertex needs its colour and UV only if a triangle that uses it is not trivially rejected (all three
     // outside the same plane). The test is the one ClipEmit uses, so every emitted triangle has its attributes.
+#ifdef TH07_PS2_NO_TRIVIAL_REJECT
+    // A/B only: colour and UV are built for every vertex, as before the trivial reject. Same triangles, more EE work.
+    vertNeeded.assign(count, 1);
+#else
     vertNeeded.assign(count, 0);
+#endif
     auto mark = [&](i32 a, i32 b, i32 c) {
         if ((vertCode[a] & vertCode[b] & vertCode[c]) != 0)
             return;
@@ -1086,12 +1378,27 @@ void PS2GS::DrawVertices(PrimitiveType type, const InVert *verts, i32 count, boo
     else
     {
         for (i32 i = 0; i + 2 < count; i += 3)
+        {
+#ifndef TH07_PS2_NO_QUAD_REUSE
+            // Sprite quads arrive as 0,1,2 and 1,2,3 (AnmManager::PushSprite). When the repeated vertices are byte for
+            // byte equal and nothing needs clipping, only vertices 0,1,2,5 are built (pass 4 reuses 1 and 2).
+            if (i % 6 == 0 && i + 5 < count &&
+                (vertCode[i] | vertCode[i + 1] | vertCode[i + 2] | vertCode[i + 5]) == 0 &&
+                sameBytes(verts[i + 3], verts[i + 1]) && sameBytes(verts[i + 4], verts[i + 2]))
+            {
+                vertNeeded[i] = vertNeeded[i + 1] = vertNeeded[i + 2] = vertNeeded[i + 5] = 1;
+                vertNeeded[i + 3] = kQuadMark;
+                i += 3;
+                continue;
+            }
+#endif
             mark(i, i + 1, i + 2);
+        }
     }
 
     // Pass 3: colour and UV, only for the vertices that will be used.
     for (i32 i = 0; i < count; i++)
-        if (vertNeeded[i])
+        if (vertNeeded[i] == 1)
             SetAttributes(clipVerts[i], verts[i], textured, screenSpace);
 
     // Pass 4: clip and emit, with the outcodes from pass 1.
@@ -1108,7 +1415,15 @@ void PS2GS::DrawVertices(PrimitiveType type, const InVert *verts, i32 count, boo
     else
     {
         for (i32 i = 0; i + 2 < count; i += 3)
+        {
+            if (i + 3 < count && vertNeeded[i + 3] == kQuadMark)
+            {
+                EmitTriangle(clipVerts[i], clipVerts[i + 1], clipVerts[i + 2], textured, &clipVerts[i + 5]);
+                i += 3;
+                continue;
+            }
             ClipEmit(clipVerts[i], clipVerts[i + 1], clipVerts[i + 2], vertCode[i], vertCode[i + 1], vertCode[i + 2], textured);
+        }
     }
 }
 
@@ -1218,8 +1533,10 @@ void PS2GS::SwapBuffers()
     gsKit_TexManager_nextFrame(gs);
     gsKit_sync_flip(gs);
     gsKit_queue_exec(gs);
+    g_QueueEpoch++;
 #else
     gsKit_queue_exec(gs);
+    g_QueueEpoch++;
     gsKit_finish();
     gsKit_sync_flip(gs);
     gsKit_TexManager_nextFrame(gs);

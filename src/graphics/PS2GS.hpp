@@ -12,6 +12,8 @@
 
 class PS2GS : public ZunGraphics
 {
+    friend void Ps2LoadScreen(int percent, const char *label);
+
   public:
     static ZunGraphics *Init();
     ~PS2GS() override
@@ -58,6 +60,7 @@ class PS2GS : public ZunGraphics
     {
         GSTEXTURE gs;
         bool alive = false;
+        u32 queuedEpoch = 0; // value of the queue epoch when last drawn: while equal, the GS may still read Mem
         f32 scaleU = 1.0f, scaleV = 1.0f; // image size / (power of two) texture size
     };
 
@@ -133,12 +136,14 @@ class PS2GS : public ZunGraphics
     void PushRegister(u64 data, u64 address);
     void FlushBatch(bool textured);
     void FlushPending(); // submit the deferred texture/flat batches before any state or memory change
-    void EmitTriangle(const ClipVert &a, const ClipVert &b, const ClipVert &c, bool textured);
+    // d != nullptr: a sprite quad, emits (a,b,c) and then (b,c,d)
+    void EmitTriangle(const ClipVert &a, const ClipVert &b, const ClipVert &c, bool textured, const ClipVert *d = nullptr);
     void ClipAndEmit(const ClipVert &a, const ClipVert &b, const ClipVert &c, bool textured);
     void SetPosition(ClipVert &o, const InVert &in, bool screenSpace) const;
     void SetAttributes(ClipVert &o, const InVert &in, bool textured, bool screenSpace) const;
     void ClipEmit(const ClipVert &a, const ClipVert &b, const ClipVert &c, u32 oa, u32 ob, u32 oc, bool textured);
     void DrawVertices(PrimitiveType type, const InVert *verts, i32 count, bool hasTex, bool screenSpace);
     void ConvertAndStore(Tex *tex, i32 x, i32 y, i32 w, i32 h, PixelFormat fmt, PixelDataType type, const void *data);
+    void FillBlack(Tex *tex, i32 x, i32 y, i32 w, i32 h);
     void ReleaseTextureMemory(Tex *tex);
 };

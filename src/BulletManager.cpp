@@ -840,6 +840,8 @@ void Bullet::UpdateBulletBounce()
     }
 }
 
+extern bool g_Ps2NoBombBoxes; // Player.cpp
+
 u32 BulletManager::OnUpdate(BulletManager *arg)
 {
     PS2_TIME(PS2_T_BULLET_UPD);
@@ -861,6 +863,18 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
     }
 
     g_ItemManager.OnUpdate();
+#ifndef TH07_PS2_NO_BOMBBOX_SKIP
+    // No bomb is clearing bullets in most frames: tell CalcBombCollision (called twice per bullet) not to walk the boxes.
+    g_Ps2NoBombBoxes = true;
+    for (i = 0; i < ARRAY_SIZE_SIGNED(g_Player.bombClearBoxes); i++)
+    {
+        if (g_Player.bombClearBoxes[i].size.x != 0.0f || g_Player.bombClearBoxes[i].radius != 0.0f)
+        {
+            g_Ps2NoBombBoxes = false;
+            break;
+        }
+    }
+#endif
     arg->bulletCount = 0;
     arg->bulletsPtrs[5] = NULL;
     arg->bulletsPtrs[4] = NULL;
@@ -1051,6 +1065,9 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
         bullet--;
     }
 
+#ifndef TH07_PS2_NO_BOMBBOX_SKIP
+    g_Ps2NoBombBoxes = false;
+#endif
     laser = arg->lasers;
     for (i = 0; i < ARRAY_SIZE_SIGNED(arg->lasers); i++, laser++)
     {
@@ -1249,9 +1266,40 @@ u32 BulletManager::OnDraw(BulletManager *arg)
     static i32 visibleThis;
     visibleLast = visibleThis;
     visibleThis = 0;
+#ifdef TH07_PS2_BULLET_OLD_FLICKER
+    // Old behavior: above the limit every Nth bullet is drawn (half of them at 257..512 bullets).
     const i32 drawStride = visibleLast > TH07_PS2_BULLET_DRAW_LIMIT
                                ? (visibleLast + TH07_PS2_BULLET_DRAW_LIMIT - 1) / TH07_PS2_BULLET_DRAW_LIMIT
                                : 1;
+    const i32 skipEvery = 0;
+#else
+    // The limit follows the machine: it grows while the frames come out on time and shrinks (never below
+    // TH07_PS2_BULLET_DRAW_LIMIT) when a frame takes more than 10% longer than the target. And only the bullets above
+    // the limit are skipped, spread evenly and rotating each frame (1 in 6 at 600 bullets with a limit of 500) instead
+    // of every other bullet, so the blinking is much less visible and appears only when the console cannot keep up.
+    static u64 lastTick;
+    static f32 adaptLimit = 400.0f;
+    {
+        const u64 nowTick = SDL_GetPerformanceCounter();
+        const f32 dtMs = lastTick ? (f32)((f64)(nowTick - lastTick) * 1000.0 / (f64)SDL_GetPerformanceFrequency()) : 0.0f;
+        lastTick = nowTick;
+        if (dtMs > 0.0f && dtMs < 200.0f) // a long gap is a pause or a load, not a slow frame
+        {
+            const f32 target = 16.67f * (f32)(1 + g_Supervisor.cfg.frameskipConfig) * 1.10f;
+            if (dtMs > target)
+                adaptLimit *= 0.92f;
+            else
+                adaptLimit += 3.0f;
+            if (adaptLimit < (f32)TH07_PS2_BULLET_DRAW_LIMIT)
+                adaptLimit = (f32)TH07_PS2_BULLET_DRAW_LIMIT;
+            if (adaptLimit > 1200.0f)
+                adaptLimit = 1200.0f;
+        }
+    }
+    const i32 drawStride = 1;
+    const i32 excess = visibleLast - (i32)adaptLimit;
+    const i32 skipEvery = excess > 0 ? (visibleLast / excess < 2 ? 2 : visibleLast / excess) : 0;
+#endif
     u32 drawIdx = 0;
 #endif
 
@@ -1314,11 +1362,22 @@ u32 BulletManager::OnDraw(BulletManager *arg)
                 bullet = bullet->next;
                 continue;
             }
+            if (skipEvery > 0 && !effect && ((drawIdx++ + drawFrame) % (u32)skipEvery) == 0)
+            {
+                bullet = bullet->next;
+                continue;
+            }
 #endif
             bullet->Draw();
             bullet = bullet->next;
         }
     }
+#if defined(__PS2__) && defined(TH07_PS2_FLUSH_AFTER_BULLETS)
+    // Profiling only: the sprite batch is deferred until the texture changes, which normally happens at the first
+    // sprite of DrawPopups, so the R3 panel charges the bullet and item vertex work to OnDrawPopups. Submitting it
+    // here moves that time to this callback. Same sprites, same order, same state.
+    g_AnmManager->Flush();
+#endif
     return CHAIN_CALLBACK_RESULT_CONTINUE;
 }
 

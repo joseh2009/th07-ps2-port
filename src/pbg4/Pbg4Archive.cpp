@@ -7,6 +7,7 @@ void Ps2HeapLog(const char *where);
 #include <cstring>
 
 #include "Lzss.hpp"
+#include "../Ps2Timing.hpp"
 #include "Pbg4File.hpp"
 #include "Supervisor.hpp"
 #include "dxutil.hpp"
@@ -86,7 +87,16 @@ u8 *Pbg4Archive::ReadDecompressEntry(const char *filename, u8 *buf)
         goto err;
     }
 
+    {
+    PS2_LOAD_TIME(PS2_LOAD_FILE);
+#ifndef TH07_PS2_REOPEN_ARCHIVE
+    // th07.dat stays open between entries. Closing and opening it again for every file cost a directory lookup and a
+    // cluster chain walk on the USB drive each time (hundreds of files per start-up). TH07_PS2_REOPEN_ARCHIVE = old way.
+    if (!static_cast<Pbg4File *>(this->fileAbstraction)->IsOpenForRead() &&
+        this->fileAbstraction->Open(this->filename, g_AccessModes[0]) == 0)
+#else
     if (this->fileAbstraction->Open(this->filename, g_AccessModes[0]) == 0)
+#endif
     {
         goto err;
     }
@@ -111,8 +121,12 @@ u8 *Pbg4Archive::ReadDecompressEntry(const char *filename, u8 *buf)
     {
         goto err;
     }
+    }
 
-    dstBuf = Lzss::Decompress(srcBuf, dwBytes, buf, dstLen);
+    {
+        PS2_LOAD_TIME(PS2_LOAD_LZSS);
+        dstBuf = Lzss::Decompress(srcBuf, dwBytes, buf, dstLen);
+    }
     if (srcBuf)
     {
         free(srcBuf);

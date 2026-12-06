@@ -719,3 +719,28 @@ devem vir de uma copia legitima. O Touhou e de ZUN / Team Shanghai Alice.
 =====================================================================
   FIM DO ANEXO
 =====================================================================
+
+
+================================================================================
+ATUALIZACAO (fase otim-3): o que mudou desde o texto acima
+================================================================================
+
+Este tutorial foi escrito na fase otim-2. Para o estado atual, leia docs/ESTADO_ATUAL.md e docs/CHANGELOG.md. Resumo:
+
+1. Como compilar as duas versoes (sempre com "clean" antes, nunca com TECHDEMO=1 para build com menu):
+
+   plain  : make -f Makefile.ps2 clean && make -f Makefile.ps2 -j8 DEFS="TH07_PS2_FRAMESKIP=1 TH07_PS2_DEVMENU"
+   profile: igual, mais TH07_PS2_AUDIO_PROFILE dentro de DEFS (liga as paginas de medicao do R3)
+
+2. O painel R3 tem 3 paginas (1/3 video e sistema, 2/3 audio e musica, 3/3 carregamento e boot). Cada toque no R3 passa para a proxima
+   pagina e depois desliga o painel. O menu L3 (seletor de fase, god mode) existe nas duas versoes.
+
+3. Como ler o painel: "CALC callbacks" e "DRAW callbacks" mostram os enderecos das funcoes e os ms por frame. Para saber o nome da
+   funcao, compile a mesma versao sem strip e use "nm -C" no ELF (o endereco so vale para aquele build exato).
+
+4. Boot: a linha "dat@ ... sfx ... reg ..." da pagina 3 mostrou 88 s entre o inicio dos dados e os efeitos sonoros. Era o teste de
+   vsync do PC. Ele foi pulado, mantendo o mesmo valor que ele deixava (vsyncDisabled = TRUE).
+
+5. Balas: o calculo percorria 96 caixas de bomba duas vezes por bala. Agora so percorre quando alguma caixa esta ativa.
+
+6. O th07.dat e so para consulta local e nunca vai para o GitHub.

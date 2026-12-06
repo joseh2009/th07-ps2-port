@@ -1,21 +1,44 @@
 #include "ps2audio.hpp"
+#include "Ps2Timing.hpp"
 
 #include <SDL2/SDL.h>
 #include <audsrv.h>
 #include <loadfile.h>
 #include <sifrpc.h>
+#include <kernel.h>
+#include <pthread.h>
+#include <unistd.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 
+void ps2audio_thread_start();
 void Ps2LogAppend(const char *text); // ps2boot.cpp
 void Ps2SifInitOnce();              // ps2boot.cpp
 
+int g_Ps2AudMainPrio = 0, g_Ps2AudPrio = 0; // thread priorities, for the R3 panel
 size_t g_Ps2AudioBytes = 0; // EE RAM held by decoded effects (read by Ps2HeapLog)
+#ifdef TH07_PS2_AUDIO_PROFILE
+u64 g_Ps2AudTicks[PS2_AUD_COUNT];
+// Stutter hunt (shown on the R3 panel): does the audsrv queue run dry, how long are the gaps between two pumps, how
+// long does one read of the streamed music block. Since the last Ps2AudioStatsReset (panel switched on).
+u32 g_Ps2AudUnder = 0;           // pumps that found the queue empty: the music had a gap
+int g_Ps2AudQMin = 0x7fffffff;   // smallest queue length seen at the start of a pump, in bytes
+u32 g_Ps2AudGapMaxMs = 0;        // longest time between two pumps
+u32 g_Ps2AudBgmMaxUs = 0;        // longest single read of the streamed music
+void Ps2AudioStatsReset()
+{
+    g_Ps2AudUnder = 0;
+    g_Ps2AudQMin = 0x7fffffff;
+    g_Ps2AudGapMaxMs = 0;
+    g_Ps2AudBgmMaxUs = 0;
+}
+#endif
 
 namespace
 {
@@ -26,7 +49,21 @@ bool g_dev = false;
 std::vector<ma_sound *> g_sounds;
 volatile ma_uint64 g_framesMixed = 0;
 
-// Everything runs on the main thread (audio is mixed in ps2audio_pump() from the main loop), so no locking is needed.
+// The audio is mixed and sent by its own thread (ps2audio_thread, started by ps2audio_engine_init) so a long call of the
+// main thread (a line of text takes 300 ms or more on console, the audsrv queue holds only ~90 ms of sound) cannot run
+// the queue dry. The thread runs at a higher priority than the main thread. g_mu protects the sound list and the
+// sound state (the ma_sound_* calls below and the mixer); the audsrv calls are made outside of it.
+// TH07_PS2_NO_AUDIO_THREAD: no thread, ps2audio_pump() from the main loop mixes as before (the lock is then free).
+pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+struct AudLock
+{
+    AudLock() { pthread_mutex_lock(&g_mu); }
+    ~AudLock() { pthread_mutex_unlock(&g_mu); }
+};
+volatile bool g_threadOn = false; // the audio thread is running: ps2audio_pump() from the main loop does nothing
+volatile bool g_threadQuit = false;
+pthread_t g_thread;
+int g_audPrio = 0;
 
 // Log to the EE console and to the on-screen exit log (see ps2boot.cpp)
 void AudioLog(const char *fmt, ...)
@@ -57,13 +94,31 @@ float Gain(ma_sound *s, ma_uint64 nowMs)
     return g;
 }
 
+#ifdef TH07_PS2_AUDIO_PROFILE
+ma_result BufRead(ma_data_source *ds, void *out, ma_uint64 frames, ma_uint64 *read); // tells effects from music
+#endif
+
 // Reads up to `frames` frames from the sound as stereo f32 @ kRate. Returns frames produced.
 ma_uint64 ReadSound(ma_sound *s, float *out, ma_uint64 frames)
 {
     const ma_data_source_vtable *vt = ((ma_data_source_base *)s->ds)->vtable;
     static uint8_t raw[kChunk * 8];
     ma_uint64 got = 0;
-    vt->onRead(s->ds, raw, frames, &got);
+#ifdef TH07_PS2_AUDIO_PROFILE
+    const u64 readStart = GetTimerSystemTime();
+#endif
+    {
+        PS2_AUD_TIME(vt->onRead == BufRead ? PS2_AUD_SFX : PS2_AUD_BGM);
+        vt->onRead(s->ds, raw, frames, &got);
+    }
+#ifdef TH07_PS2_AUDIO_PROFILE
+    if (vt->onRead != BufRead)
+    {
+        const u32 us = (u32)((GetTimerSystemTime() - readStart) * 1000000 / kBUSCLK);
+        if (us > g_Ps2AudBgmMaxUs)
+            g_Ps2AudBgmMaxUs = us;
+    }
+#endif
     for (ma_uint64 i = 0; i < got; i++)
     {
         float l, r;
@@ -144,16 +199,29 @@ ma_result BufRead(ma_data_source *ds, void *out, ma_uint64 frames, ma_uint64 *re
         const int16_t *src = (const int16_t *)b->pData; // rateDiv > 1 is only produced for s16 data
         const ma_uint64 stored = b->frames / div;
         int16_t *dst = (int16_t *)out;
-        for (ma_uint64 i = 0; i < n; i++)
-        {
-            const ma_uint64 pos = b->cursor + i;
-            const ma_uint64 i0 = pos / div;
-            const ma_uint64 i1 = std::min(i0 + 1, stored - 1);
-            const int t = (int)(pos % div);
-            for (uint32_t c = 0; c < ch; c++)
-                dst[i * ch + c] =
-                    (int16_t)((src[i0 * ch + c] * (int)(div - t) + src[i1 * ch + c] * t) / (int)div);
-        }
+        const ma_uint64 cursor = b->cursor; // the int16 writes may alias b->cursor, so read it once
+        const auto upsample = [&](auto d) {
+            for (ma_uint64 i = 0; i < n; i++)
+            {
+                const ma_uint64 pos = cursor + i;
+                const ma_uint64 i0 = pos / d;
+                const ma_uint64 i1 = std::min(i0 + 1, stored - 1);
+                const int t = (int)(pos % d);
+                for (uint32_t c = 0; c < ch; c++)
+                    dst[i * ch + c] =
+                        (int16_t)((src[i0 * ch + c] * ((int)d - t) + src[i1 * ch + c] * t) / (int)d);
+            }
+        };
+#ifndef TH07_PS2_NO_AUDIO_FAST
+        // A constant divisor (ma_decode_memory only produces 2 and 4) becomes shifts. With a variable one every
+        // output sample cost two software 64 bit divisions (the EE has none) and one hardware division.
+        if (div == 4)
+            upsample(std::integral_constant<uint32_t, 4>{});
+        else if (div == 2)
+            upsample(std::integral_constant<uint32_t, 2>{});
+        else
+#endif
+            upsample(div);
     }
     b->cursor += n;
     *read = n;
@@ -466,23 +534,54 @@ ma_result ps2audio_engine_init(ma_engine *e)
     g_dev = true;
     e->running = true;
     AudioLog("audio: audsrv ready (%d Hz, 16 bit, stereo)\n", kRate);
+    ps2audio_thread_start();
     return MA_SUCCESS;
 }
 
-void ps2audio_pump()
+static void PumpBody()
 {
     if (!g_dev)
         return;
+#ifdef TH07_PS2_AUDIO_PROFILE
+    {
+        static u64 s_last = 0;
+        const u64 now = GetTimerSystemTime();
+        if (s_last)
+        {
+            const u32 ms = (u32)((now - s_last) * 1000 / kBUSCLK);
+            if (ms > g_Ps2AudGapMaxMs)
+                g_Ps2AudGapMaxMs = ms;
+        }
+        s_last = now;
+        const int q = audsrv_queued();
+        if (q < g_Ps2AudQMin)
+            g_Ps2AudQMin = q;
+        if (q == 0)
+            g_Ps2AudUnder++;
+    }
+#endif
     static int16_t out[kChunk * 2];
     // Called once per rendered frame from GameWindow::Render. Top up the audsrv queue with at most 6 chunks so a slow
     // frame cannot stall in the mixer; if the queue is full nothing is mixed at all.
     for (int i = 0; i < 6; i++)
     {
-        int avail = audsrv_available();
+        int avail;
+        {
+            PS2_AUD_TIME(PS2_AUD_ASK);
+            avail = audsrv_available();
+        }
         if (avail < (int)sizeof(out))
             break;
-        MixFrames(out, kChunk);
-        const int wrote = audsrv_play_audio((const char *)out, sizeof(out));
+        {
+            PS2_AUD_TIME(PS2_AUD_MIX);
+            AudLock lock;
+            MixFrames(out, kChunk);
+        }
+        int wrote;
+        {
+            PS2_AUD_TIME(PS2_AUD_SEND);
+            wrote = audsrv_play_audio((const char *)out, sizeof(out));
+        }
         if (wrote != (int)sizeof(out))
         {
             static unsigned shortWrites = 0;
@@ -493,8 +592,64 @@ void ps2audio_pump()
     }
 }
 
+int g_Ps2ReaderPrio = 0; // priority for the BGM read-ahead thread (just above the main thread), 0 = leave it
+
+static void *AudioThreadMain(void *)
+{
+    if (g_audPrio > 0)
+        ChangeThreadPriority(GetThreadId(), g_audPrio);
+    while (!g_threadQuit)
+    {
+        PumpBody();
+        usleep(4000);
+    }
+    return NULL;
+}
+
+void ps2audio_pump()
+{
+    if (g_threadOn)
+        return; // the audio thread does this
+    PumpBody();
+}
+
+void ps2audio_thread_start()
+{
+#ifndef TH07_PS2_NO_AUDIO_THREAD
+    // The thread has to outrank the main thread or it only runs when the main thread waits. Keep the main thread
+    // where it is unless it is at the very top, then move it down a little to leave room above it.
+    ee_thread_status_t st;
+    const int self = GetThreadId();
+    int mainPrio = 0;
+    if (ReferThreadStatus(self, &st) >= 0)
+        mainPrio = st.current_priority;
+    if (mainPrio < 4)
+    {
+        ChangeThreadPriority(self, 10);
+        mainPrio = 10;
+    }
+    g_audPrio = mainPrio - 2;
+    g_Ps2ReaderPrio = mainPrio - 3; // above the audio thread: it must never be starved by it
+    g_Ps2AudMainPrio = mainPrio;
+    g_Ps2AudPrio = g_audPrio;
+    g_threadQuit = false;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 64 * 1024);
+    if (pthread_create(&g_thread, &attr, AudioThreadMain, NULL) == 0)
+        g_threadOn = true;
+    pthread_attr_destroy(&attr);
+#endif
+}
+
 void ps2audio_engine_uninit(ma_engine *e)
 {
+    if (g_threadOn)
+    {
+        g_threadQuit = true;
+        pthread_join(g_thread, NULL);
+        g_threadOn = false;
+    }
     if (g_dev)
     {
         audsrv_stop_audio();
@@ -518,17 +673,20 @@ ma_result ma_sound_init_from_data_source(ma_engine *, ma_data_source *ds, ma_uin
         return MA_ERROR;
     s->ds = ds;
     s->volume = 1.0f;
+    AudLock lock;
     g_sounds.push_back(s);
     return MA_SUCCESS;
 }
 
 void ma_sound_uninit(ma_sound *s)
 {
+    AudLock lock;
     g_sounds.erase(std::remove(g_sounds.begin(), g_sounds.end(), s), g_sounds.end());
 }
 
 ma_result ma_sound_start(ma_sound *s)
 {
+    AudLock lock;
     s->playing = true;
     s->atEnd = false;
     return MA_SUCCESS;
@@ -538,24 +696,28 @@ ma_result ma_sound_stop(ma_sound *s)
 {
     if (!s)
         return MA_INVALID_ARGS;
+    AudLock lock;
     s->playing = false;
     return MA_SUCCESS;
 }
 
 ma_result ma_sound_seek_to_pcm_frame(ma_sound *s, ma_uint64 frame)
 {
+    AudLock lock;
     const ma_data_source_vtable *vt = ((ma_data_source_base *)s->ds)->vtable;
     return vt->onSeek ? vt->onSeek(s->ds, frame) : MA_ERROR;
 }
 
 void ma_sound_set_volume(ma_sound *s, float v)
 {
+    AudLock lock;
     s->volume = v;
 }
 
 void ma_sound_set_fade_start_in_milliseconds(ma_sound *s, float volBeg, float volEnd, ma_uint64 lenMs,
                                              ma_uint64 absoluteGlobalTimeMs)
 {
+    AudLock lock;
     s->fading = true;
     s->fadeFrom = volBeg < 0 ? 1.0f : volBeg; // -1 = current volume (the per-sound volume is applied separately)
     s->fadeTo = volEnd;
