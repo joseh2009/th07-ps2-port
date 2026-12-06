@@ -65,6 +65,7 @@ Controls: standard pad (cross = shoot, circle = bomb, ...).
 | `TH07_PS2_NO_ENEMY_CULL`, `TH07_PS2_NO_EFFECT_CULL`, `TH07_PS2_NO_BG_CULL` | off | Draw everything the cull would skip | More GS / EE work |
 | `TH07_PS2_BULLET_CULL_MARGIN=100000.0f` | 64.0f | Effectively no bullet cull | More EE work |
 | `TH07_PS2_BULLET_DRAW_LIMIT=100000` | 256 | Effectively no bullet flicker | Much slower in heavy scenes |
+| `TH07_PS2_BULLET_OLD_FLICKER` | off | Old bullet skipping (every 2nd bullet above the limit) | Visible blinking in dense patterns | By default the limit adapts to frame time (floor `TH07_PS2_BULLET_DRAW_LIMIT`) and only the excess bullets are skipped, spread evenly and rotating each frame. Not run on a console yet. |
 | `TH07_PS2_FLUSH_AFTER_BULLETS` | off | Time bullet / item vertex work in `BulletManager::OnDraw` instead of `OnDrawPopups` | Measurement only |
 | `TH07_PS2_PANEL_EVERY_FRAME` | off | Format the R3 panel text every frame (old behaviour) | Measurement only. PCSX2: `Supervisor::OnDraw` 0.73 ms with it, 0.13 ms without (one sample each) |
 | `TH07_PS2_NO_QUAD_REUSE` | off | Convert all six vertices of a sprite quad (old behaviour) | Measurement only; identical packets in a host test |

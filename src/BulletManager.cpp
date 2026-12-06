@@ -1249,9 +1249,40 @@ u32 BulletManager::OnDraw(BulletManager *arg)
     static i32 visibleThis;
     visibleLast = visibleThis;
     visibleThis = 0;
+#ifdef TH07_PS2_BULLET_OLD_FLICKER
+    // Old behavior: above the limit every Nth bullet is drawn (half of them at 257..512 bullets).
     const i32 drawStride = visibleLast > TH07_PS2_BULLET_DRAW_LIMIT
                                ? (visibleLast + TH07_PS2_BULLET_DRAW_LIMIT - 1) / TH07_PS2_BULLET_DRAW_LIMIT
                                : 1;
+    const i32 skipEvery = 0;
+#else
+    // The limit follows the machine: it grows while the frames come out on time and shrinks (never below
+    // TH07_PS2_BULLET_DRAW_LIMIT) when a frame takes more than 10% longer than the target. And only the bullets above
+    // the limit are skipped, spread evenly and rotating each frame (1 in 6 at 600 bullets with a limit of 500) instead
+    // of every other bullet, so the blinking is much less visible and appears only when the console cannot keep up.
+    static u64 lastTick;
+    static f32 adaptLimit = 400.0f;
+    {
+        const u64 nowTick = SDL_GetPerformanceCounter();
+        const f32 dtMs = lastTick ? (f32)((f64)(nowTick - lastTick) * 1000.0 / (f64)SDL_GetPerformanceFrequency()) : 0.0f;
+        lastTick = nowTick;
+        if (dtMs > 0.0f && dtMs < 200.0f) // a long gap is a pause or a load, not a slow frame
+        {
+            const f32 target = 16.67f * (f32)(1 + g_Supervisor.cfg.frameskipConfig) * 1.10f;
+            if (dtMs > target)
+                adaptLimit *= 0.92f;
+            else
+                adaptLimit += 3.0f;
+            if (adaptLimit < (f32)TH07_PS2_BULLET_DRAW_LIMIT)
+                adaptLimit = (f32)TH07_PS2_BULLET_DRAW_LIMIT;
+            if (adaptLimit > 1200.0f)
+                adaptLimit = 1200.0f;
+        }
+    }
+    const i32 drawStride = 1;
+    const i32 excess = visibleLast - (i32)adaptLimit;
+    const i32 skipEvery = excess > 0 ? (visibleLast / excess < 2 ? 2 : visibleLast / excess) : 0;
+#endif
     u32 drawIdx = 0;
 #endif
 
@@ -1310,6 +1341,11 @@ u32 BulletManager::OnDraw(BulletManager *arg)
                                 bullet->state == BULLET_SPAWNING_NORMAL ||
                                 bullet->state == BULLET_SPAWNING_SLOW || bullet->state == BULLET_DESPAWN;
             if (drawStride > 1 && !effect && ((drawIdx++ + drawFrame) % (u32)drawStride) != 0)
+            {
+                bullet = bullet->next;
+                continue;
+            }
+            if (skipEvery > 0 && !effect && ((drawIdx++ + drawFrame) % (u32)skipEvery) == 0)
             {
                 bullet = bullet->next;
                 continue;

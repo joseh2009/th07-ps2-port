@@ -580,6 +580,7 @@ void PS2GS::ApplyRenderState()
 // ------------------------------------------------------------------------------------------------
 #ifndef TH07_PS2_NO_LOAD_SCREEN
 static bool g_LoadScreenDone = false;
+static bool g_LoadOverlay = false; // true: draw the bar over the game's own loading image instead of a black screen
 
 // 5x7 glyphs, one byte per column (bit 0 = top row), ASCII 0x20..0x5A
 static const unsigned char kGlyph[59][5] = {
@@ -655,7 +656,8 @@ void Ps2LoadScreen(int percent, const char *label)
         return;
     if (percent >= 100)
     {
-        g_LoadScreenDone = true; // after this the game draws its own frames
+        g_LoadScreenDone = true; // after this the game draws its own frames (and the bar is gone)
+        g_LoadOverlay = false;
         percent = 100;
     }
     if (percent < 0)
@@ -666,7 +668,8 @@ void Ps2LoadScreen(int percent, const char *label)
     gs->Test->ATE = 0;
     gs->Test->ZTST = 1; // ALWAYS
     gsKit_set_test(gs, 0);
-    gsKit_clear(gs, LsColor(0, 0, 0));
+    if (!g_LoadOverlay)
+        gsKit_clear(gs, LsColor(0, 0, 0));
 
     // Compact bar in the lower left corner (BIOS style): step name on the left, percentage on the right. The filled part
     // is a blue gradient that changes colour as the load advances (blue -> cyan -> green).
@@ -708,8 +711,15 @@ void Ps2LoadScreen(int percent, const char *label)
     gsKit_sync_flip(gs);
     self->stateCacheValid = false; // the draws above wrote TEST/ZBUF/SCISSOR behind the render state cache
 }
+
+void Ps2LoadScreenOverlay()
+{
+    g_LoadScreenDone = false; // re-arm for stage / menu loads
+    g_LoadOverlay = true;
+}
 #else
 void Ps2LoadScreen(int, const char *) {}
+void Ps2LoadScreenOverlay() {}
 #endif
 
 void PS2GS::Clear(u32 clearBits)

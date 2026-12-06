@@ -1,3 +1,4 @@
+#include "Ps2LoadScreen.hpp"
 #include "GameManager.hpp"
 
 #include <cstdio>
@@ -360,6 +361,15 @@ void GameManager::DrawLoadingSprite()
     g_AnmManager->DrawNoRotation(&spriteVm);
     g_AnmManager->Flush();
     g_Supervisor.gfxDevice->SwapBuffers();
+#ifdef __PS2__
+    // The loading bar is drawn over this image. The GS is double buffered, so put the image in the other buffer too, then
+    // let the bar overlay it (see PS2_LOAD).
+    ScreenEffect::DrawSquare(&rect, 0xa0000000);
+    g_AnmManager->DrawNoRotation(&spriteVm);
+    g_AnmManager->Flush();
+    g_Supervisor.gfxDevice->SwapBuffers();
+    PS2_LOAD_OVERLAY();
+#endif
 }
 
 void GameManager::InitializeRank()
@@ -486,6 +496,7 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
     if (g_Supervisor.curState != SUPERVISOR_STATE_NEXT_STAGE)
     {
         DrawLoadingSprite();
+        PS2_LOAD(4, "STAGE");
         SAFE_DELETE(arg->defaultCfg);
         SAFE_DELETE(arg->globals);
 
@@ -507,6 +518,7 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
         {
             arg->defaultCfg->lifeCount = 8;
         }
+        PS2_LOAD(10, "PLAYER");
         if (Player::RegisterChain(0) != ZUN_SUCCESS)
         {
             g_GameErrorContext.Log("error : プレイヤーの初期化に失敗しました\n");
@@ -709,18 +721,21 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
         g_Rng.seed = oldSeed;
     }
     arg->stageRngSeed = g_Rng.seed;
+    PS2_LOAD(40, "BACKGROUND");
     if (Stage::RegisterChain(arg->currentStage) != ZUN_SUCCESS)
     {
         g_GameErrorContext.Log("error : 背景データの初期化に失敗しました\n");
         return ZUN_ERROR;
     }
 
+    PS2_LOAD(55, "BULLETS");
     if (BulletManager::RegisterChain("data/etama.anm") != ZUN_SUCCESS)
     {
         g_GameErrorContext.Log("error : 敵弾の初期化に失敗しました\n");
         return ZUN_ERROR;
     }
 
+    PS2_LOAD(68, "ENEMIES");
     if (EnemyManager::RegisterChain(g_EnemyAnmStageFiles[arg->currentStage].anmPath1,
                                     g_EnemyAnmStageFiles[arg->currentStage].anmPath2) !=
         ZUN_SUCCESS)
@@ -729,18 +744,21 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
         return ZUN_ERROR;
     }
 
+    PS2_LOAD(80, "SCRIPT");
     if (g_EclManager.Load(g_EclPaths[arg->currentStage]) != ZUN_SUCCESS)
     {
         g_GameErrorContext.Log("error : 敵頭脳の初期化に失敗しました\n");
         return ZUN_ERROR;
     }
 
+    PS2_LOAD(86, "EFFECTS");
     if (EffectManager::RegisterChain() != ZUN_SUCCESS)
     {
         g_GameErrorContext.Log("error : エフェクトの初期化に失敗しました\n");
         return ZUN_ERROR;
     }
 
+    PS2_LOAD(90, "INTERFACE");
     if (Gui::RegisterChain() != ZUN_SUCCESS)
     {
         g_GameErrorContext.Log("error : 2D表示の初期化に失敗しました\n");
@@ -751,6 +769,7 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
     {
         ReplayManager::RegisterChain(FALSE, "replay/th7_00.rpy");
     }
+    PS2_LOAD(94, "MUSIC");
     g_Supervisor.LoadAudio(0, g_Stage.stdData->bgmPaths[0]);
     g_Supervisor.LoadAudio(1, g_Stage.stdData->bgmPaths[1]);
     if (arg->currentStage != STAGE6)
@@ -764,6 +783,7 @@ ZunResult GameManager::AddedCallback(GameManager *arg)
     }
     while (g_SoundPlayer.ProcessQueues())
         ;
+    PS2_LOAD(100, "READY");
     arg->isInRetryMenu = 0;
     arg->notInMenu = 1;
     if (g_Supervisor.curState != SUPERVISOR_STATE_NEXT_STAGE)
