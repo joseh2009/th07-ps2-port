@@ -2,8 +2,8 @@
 
 A PlayStation 2 build of the portable `th07` decompilation, using ps2dev / ps2sdk / gsKit.
 Tested by photographing the TV of a real PS2 (the user's console) and the R3 diagnostic panel; **not every option has been
-run on a console** (the table below says which). Expect bugs. Current state, measurements and history (Portuguese):
-[docs/ESTADO_ATUAL.md](docs/ESTADO_ATUAL.md).
+run on a console** (the table below says which). Expect bugs. Current state, measurements and history:
+[docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) (English), [docs/pt-BR/ESTADO_ATUAL.md](docs/pt-BR/ESTADO_ATUAL.md) (Portuguese).
 
 ## Credits / licence
 

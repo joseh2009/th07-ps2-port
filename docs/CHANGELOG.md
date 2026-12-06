@@ -1,16 +1,18 @@
-# Changelog do port PS2 (otim-3)
+# PS2 port changelog (otim-3)
 
-Versões entregues como ELF durante o trabalho no branch `ps2-otim-3`. Nada daqui foi verificado em console além do que a coluna
-"Visto no console" diz; as medições vêm das fotos do painel R3.
+🇬🇧 English · 🇧🇷 [Português](pt-BR/CHANGELOG.md)
 
-| Versão | O que mudou | Visto no console |
+ELF versions delivered while working on the `ps2-otim-3` branch. Nothing here was verified on a console beyond what the "Seen on
+console" column says; measurements come from photos of the R3 panel.
+
+| Version | What changed | Seen on console |
 |---|---|---|
-| v19 a v27 | Áudio mixado em thread própria; música lida por thread com leitura não bloqueante e espera de início (a música não tocava porque a thread nunca rodava); cache de blocos para a fonte (Sala de Música de 13,7 s para 5,1 s); painel R3 em páginas (1/3 vídeo, 2/3 áudio, 3/3 carregamento e boot); `th07.dat` aberto entre as entradas; boot para no primeiro diretório com `th07.dat`; barra de loading estilo BIOS (depois removida) | Sim: sem travar o áudio, jogo mais fluido |
-| v28 | Balas com limite adaptativo (corte distribuído em vez de uma sim, uma não) | Parcial; build sem 30 fps e sem menu L3 por engano |
-| v29 a v31 | Corte do teste de vsync do PC (88 s do boot); barra sobre o logo causou lixo gráfico | Sim: bug visual |
-| v32 | Corte do teste de vsync mantendo `vsyncDisabled = TRUE`; barra de loading desligada | Sim: visual normal |
-| v33 | GS pipeline (teste) | Sim: título sem logo e sem texto; marcado como quebrado |
-| **v34** | v32 mais o atalho das caixas de bomba no cálculo das balas | Sim: FPS de 40 para 56 numa cena de balas; `BulletManager::OnUpdate` de 10,7 ms para 1,6 a 2,1 ms |
-| v35 | Filtro nearest (teste, `TH07_PS2_NEAREST_FILTER`) | Inconclusivo (cena diferente); descartado |
+| v19 to v27 | Audio mixed in its own thread; music read by a thread with non-blocking reads and a start handshake (music was silent because the thread never ran); block cache for the font file (Music Room 13.7 s to 5.1 s); R3 panel in pages (1/3 video, 2/3 audio, 3/3 loading and boot); `th07.dat` kept open between entries; boot stops at the first folder with `th07.dat`; BIOS-style loading bar (removed later) | Yes: no audio crashes, game runs better |
+| v28 | Adaptive bullet limit (spread-out skipping instead of every other bullet) | Partly; built without 30 fps and without the L3 menu by mistake |
+| v29 to v31 | Skipped the PC vsync probe (88 s of boot); a bar over the logo caused garbage on screen | Yes: visual bug |
+| v32 | Skipped the vsync probe keeping `vsyncDisabled = TRUE`; loading bar turned off | Yes: picture normal |
+| v33 | GS pipeline (test) | Yes: title without logo and text; marked broken |
+| **v34** | v32 plus the bomb clear box shortcut in the bullet update | Yes: FPS 40 to 56 in a bullet scene; `BulletManager::OnUpdate` 10.7 ms to 1.6 to 2.1 ms |
+| v35 | Nearest filter (test, `TH07_PS2_NEAREST_FILTER`) | Inconclusive (different scene); dropped |
 
-Estável recomendada: **v34**.
+Recommended stable version: **v34**.

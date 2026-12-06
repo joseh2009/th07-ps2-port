@@ -725,7 +725,7 @@ devem vir de uma copia legitima. O Touhou e de ZUN / Team Shanghai Alice.
 ATUALIZACAO (fase otim-3): o que mudou desde o texto acima
 ================================================================================
 
-Este tutorial foi escrito na fase otim-2. Para o estado atual, leia docs/ESTADO_ATUAL.md e docs/CHANGELOG.md. Resumo:
+Este tutorial foi escrito na fase otim-2. Para o estado atual, leia docs/pt-BR/ESTADO_ATUAL.md e docs/pt-BR/CHANGELOG.md (versoes em ingles: docs/CURRENT_STATE.md e docs/CHANGELOG.md). Resumo:
 
 1. Como compilar as duas versoes (sempre com "clean" antes, nunca com TECHDEMO=1 para build com menu):
 

@@ -1,7 +1,9 @@
 # Estado atual do port PS2 (v34)
 
+🇬🇧 [English](../CURRENT_STATE.md) · 🇧🇷 Português
+
 Este documento resume o que está funcionando, o que foi medido e o que está em aberto. As medições vêm de fotos do painel R3 num PS2
-real. A tabela completa de opções `TH07_PS2_*` (em inglês) está em [../README-PS2.md](../README-PS2.md).
+real. A tabela completa de opções `TH07_PS2_*` (em inglês) está em [../../README-PS2.md](../../README-PS2.md).
 
 ## O que a v34 tem
 
