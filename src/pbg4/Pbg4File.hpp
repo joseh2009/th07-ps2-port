@@ -52,6 +52,12 @@ struct Pbg4File : IPbg4File
 
     static void GetFullPath(char *out, const char *filename);
 
+    // true while a file is open for reading (the archive keeps th07.dat open between entries)
+    bool IsOpenForRead() const
+    {
+        return this->file && this->access && this->access[0] == 'r';
+    }
+
     FILE *file;
     const char *access;
 };

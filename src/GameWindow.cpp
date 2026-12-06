@@ -93,6 +93,14 @@ RenderResult GameWindow::Render()
     if (this->curFrame == 0)
     {
     begin_loop:
+#if defined(__PS2__) && !defined(TH07_PS2_NO_EXTRA_PUMP)
+        // Top up the audio queue every logic frame, not once per Render call: with frameskip one call is 2 frames, and
+        // a slow frame left the queue to run dry (music stutter). Cheap: nothing is mixed when the queue is full.
+        {
+            PS2_TIME(PS2_T_AUDIO); // counted as audio: it used to show up as "untimed"
+            ps2audio_pump();
+        }
+#endif
         if ((i32)g_Supervisor.cfg.frameskipConfig <= (i32)this->curFrame)
         {
             g_AnmManager->ResetVertexBuffer();

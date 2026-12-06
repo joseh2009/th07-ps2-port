@@ -2,6 +2,8 @@
 #include <cstdio>
 #include <cstring>
 #include <debug.h>
+#include <exception>
+#include <kernel.h>
 #include <malloc.h>
 #include <sifrpc.h>
 #include <unistd.h>
@@ -54,10 +56,15 @@ void Ps2LogAppend(const char *text)
     s_LogTail[s_LogLen] = 0;
 }
 
+static const char *s_CrashReason = nullptr; // set by the exit trap below
+
 void Ps2ShowExitScreen(int result)
 {
     init_scr();
-    scr_printf("\n  Touhou 7 PS2 - the game exited (result %d)\n", result);
+    if (s_CrashReason) // first lines: the bottom of this screen can be cut off
+        scr_printf("\n  Touhou 7 PS2 - CRASH: %s\n", s_CrashReason);
+    else
+        scr_printf("\n  Touhou 7 PS2 - the game exited (result %d)\n", result);
     struct mallinfo mi = mallinfo();
     scr_printf("  Heap: %d KB in use, %d KB free inside heap\n", (int)(mi.uordblks / 1024), (int)(mi.fordblks / 1024));
     scr_printf("  Last messages (Japanese text is not shown):\n\n");
@@ -91,8 +98,89 @@ void Ps2ShowExitScreen(int result)
         scr_printf("  %s\n", lines[i % 40]);
     scr_printf("\n  Halted. Close the emulator window.\n");
     for (;;)
-        sleep(1);
+        if (!s_CrashReason) // after a crash stay busy, so lower priority threads cannot draw over the message
+            sleep(1);
 }
+
+#ifndef TH07_PS2_NO_EXIT_TRAP
+// abort(), exit() or an uncaught C++ exception (std::bad_alloc when memory runs out) used to drop straight to the PS2
+// browser without saying why. These traps (see -Wl,--wrap in Makefile.ps2) show the reason and the log instead.
+static unsigned s_NewSize = 0; // last failed operator new
+static void *s_NewCaller = nullptr;
+
+static void Ps2Crash(const char *what, void *caller)
+{
+    static char reason[200];
+    if (!s_CrashReason)
+    {
+        ChangeThreadPriority(GetThreadId(), 1);
+        snprintf(reason, sizeof(reason), "%s at %p\n  last failed new: %u bytes at %p", what, caller, s_NewSize,
+                 s_NewCaller);
+        s_CrashReason = reason;
+        Ps2ShowExitScreen(-1);
+    }
+    for (;;)
+    {
+    }
+}
+
+extern "C" void __wrap_abort()
+{
+    Ps2Crash("abort()", __builtin_return_address(0));
+    __builtin_unreachable();
+}
+
+extern "C" void __wrap_exit(int)
+{
+    Ps2Crash("exit()", __builtin_return_address(0));
+    __builtin_unreachable();
+}
+
+extern "C" void __wrap__exit(int)
+{
+    Ps2Crash("_exit()", __builtin_return_address(0));
+    __builtin_unreachable();
+}
+
+extern "C" void *__real__Znwj(size_t size);
+
+extern "C" void *__wrap__Znwj(size_t size)
+{
+    try
+    {
+        return __real__Znwj(size);
+    }
+    catch (...)
+    {
+        s_NewSize = (unsigned)size;
+        s_NewCaller = __builtin_return_address(0);
+        throw;
+    }
+}
+
+static void Ps2Terminate()
+{
+    static char what[100] = "std::terminate";
+    if (std::current_exception())
+    {
+        try
+        {
+            throw;
+        }
+        catch (const std::exception &e)
+        {
+            snprintf(what, sizeof(what), "uncaught %s", e.what());
+        }
+        catch (...)
+        {
+            snprintf(what, sizeof(what), "uncaught exception");
+        }
+    }
+    Ps2Crash(what, __builtin_return_address(0));
+}
+
+static const auto s_PreviousTerminate = std::set_terminate(Ps2Terminate);
+#endif
 
 static bool CanOpen(const char *prefix, const char *name, long *size)
 {
@@ -139,6 +227,12 @@ void Ps2BootScreen(int argc, char **argv)
     scr_printf("  Looking for th07.dat:\n");
     for (const char *c : candidates)
     {
+#ifndef TH07_PS2_BOOT_SCAN_ALL
+        // The first folder that has th07.dat is the one used. The rest were still tried (cdrom0:, host: and mc0: can
+        // each wait a long time when nothing is there), so the scan stops here. TH07_PS2_BOOT_SCAN_ALL = old behavior.
+        if (chosen)
+            break;
+#endif
         long n;
         bool ok = CanOpen(c, "th07.dat", &n);
         scr_printf("    %-12s %s\n", c[0] ? c : "(cwd)", ok ? "FOUND" : "no");
@@ -182,7 +276,11 @@ void Ps2BootScreen(int argc, char **argv)
     }
     g_Ps2FilesOk = 1; // only reached when every required file was found; shown on the title screen
     scr_printf("  All required files found. Starting game...\n");
+#ifdef TH07_PS2_BOOT_SCAN_ALL
     sleep(4);
+#else
+    sleep(1);
+#endif
 }
 #endif
 
@@ -213,3 +311,19 @@ void Ps2SifInitOnce()
         done = true;
     }
 }
+
+#ifdef __PS2__
+#include <timer.h>
+// Boot timeline: milliseconds since main() for each start-up step, shown on the title screen (profile builds).
+unsigned g_Ps2BootMs[16];
+static unsigned long long s_BootT0 = 0;
+void Ps2BootMark(int idx)
+{
+    if (idx < 0 || idx >= 16)
+        return;
+    if (s_BootT0 == 0)
+        s_BootT0 = GetTimerSystemTime();
+    if (g_Ps2BootMs[idx] == 0)
+        g_Ps2BootMs[idx] = (unsigned)((GetTimerSystemTime() - s_BootT0) / (kBUSCLK / 1000)) + 1;
+}
+#endif

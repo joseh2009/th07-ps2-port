@@ -1,3 +1,5 @@
+> **Documento histórico (fase `otim-2`).** O estado atual está em [ESTADO_ATUAL.md](ESTADO_ATUAL.md). Os caminhos `patches/` e `builds/` citados abaixo estão agora em `experimentos/patches-otim2/` e `experimentos/builds-otim2/`.
+
 # Touhou 7 PS2 port: estado do branch ps2-otim-2
 
 Este pacote reúne o trabalho de otimização e diagnóstico do port PS2 do Touhou 7 (th07), feito em cima do branch `ps2-port` (commit base `c1aa0a3`, a correção de áudio).

@@ -87,6 +87,8 @@ struct SoundPlayerCommand
     char string[256];
 };
 
+struct Ps2BgmStream; // read-ahead thread of the streamed BGM (PS2, Ps2BgmStream.hpp)
+
 struct ThBgmDataSource
 {
     ma_data_source_base base;
@@ -102,6 +104,7 @@ struct ThBgmDataSource
     u32 dataSize;
     u32 currentOffset;
     u32 segmentBytesRemaining;
+    Ps2BgmStream *stream; // not NULL: the file is read by the read-ahead thread (PS2), `file` belongs to it
 };
 
 #define MAX_SOUND_COMMANDS 31

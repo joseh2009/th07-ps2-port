@@ -19,6 +19,9 @@
 // SOFTWARE.
 
 #include "Lzss.hpp"
+#if defined(__PS2__) && !defined(TH07_PS2_NO_LOAD_PUMP)
+#include "../ps2audio.hpp"
+#endif
 
 #include <cstdlib>
 
@@ -215,8 +218,20 @@ u8 *Lzss::Decompress(u8 *src, i32 srcLen, u8 *dst, u32 decompressedSize)
     u8 *dstCursor = dst;
     u32 dictHead = 1;
 
+#if defined(__PS2__) && !defined(TH07_PS2_NO_LOAD_PUMP)
+    // Decompressing a large entry takes long enough to dry up the audio queue (see AnmManager.cpp): top it up every
+    // 64 KB of output. TH07_PS2_NO_LOAD_PUMP removes this.
+    u8 *nextPump = dst + 0x10000;
+#endif
     for (;;)
     {
+#if defined(__PS2__) && !defined(TH07_PS2_NO_LOAD_PUMP)
+        if (dstCursor >= nextPump)
+        {
+            nextPump += 0x10000;
+            ps2audio_pump();
+        }
+#endif
         if (in.Read(1))
         {
             // Literal byte: next 8 bits

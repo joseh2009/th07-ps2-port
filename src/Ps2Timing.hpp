@@ -40,6 +40,94 @@ struct Ps2ScopeTimer
 
 #define PS2_TIME(slot) Ps2ScopeTimer ps2ScopeTimer_(slot)
 
+// TH07_PS2_AUDIO_PROFILE (measurement builds): the parts of ps2audio_pump, in bus clock ticks. The SDL counter used
+// above counts whole milliseconds, too coarse for the parts of one audio chunk.
+#ifdef TH07_PS2_AUDIO_PROFILE
+#include <timer.h>
+enum Ps2AudPart
+{
+    PS2_AUD_ASK,  // audsrv_available (RPC to the IOP)
+    PS2_AUD_SEND, // audsrv_play_audio (copy to the IOP)
+    PS2_AUD_BGM,  // reading the streamed music
+    PS2_AUD_SFX,  // reading and upsampling the effects
+    PS2_AUD_MIX,  // MixFrames as a whole (includes the two reads)
+    PS2_AUD_COUNT
+};
+extern u64 g_Ps2AudTicks[PS2_AUD_COUNT];
+struct Ps2AudTimer
+{
+    Ps2AudPart part;
+    u64 start;
+    explicit Ps2AudTimer(Ps2AudPart p) : part(p), start(GetTimerSystemTime()) {}
+    ~Ps2AudTimer() { g_Ps2AudTicks[part] += GetTimerSystemTime() - start; }
+};
+#define PS2_AUD_TIME(part) Ps2AudTimer ps2AudTimer_(part)
+
+// Where a scene change spends its time (measured on console: one Supervisor::OnUpdate call of 3.6 s). Totals since the
+// panel was switched on, in bus clock ticks.
+enum Ps2LoadPart
+{
+    PS2_LOAD_FILE, // opening, seeking and reading the compressed entry from th07.dat
+    PS2_LOAD_LZSS, // LZSS decompression
+    PS2_LOAD_JPG,  // IMG_Load_RW (JPG decode)
+    PS2_LOAD_CONV, // SDL_ConvertSurfaceFormat of the decoded JPG
+    PS2_LOAD_ANM,  // AnmManager::LoadAnm (sprites, texture creation and upload)
+    PS2_LOAD_COUNT
+};
+extern u64 g_Ps2LoadTicks[PS2_LOAD_COUNT];
+struct Ps2LoadTimer
+{
+    Ps2LoadPart part;
+    u64 start;
+    explicit Ps2LoadTimer(Ps2LoadPart p) : part(p), start(GetTimerSystemTime()) {}
+    ~Ps2LoadTimer() { g_Ps2LoadTicks[part] += GetTimerSystemTime() - start; }
+};
+#define PS2_LOAD_TIME(part) Ps2LoadTimer ps2LoadTimer_##part(part)
+
+// The eight longest named spans (one per name, the longest call of each) since the panel was switched on. Used to
+// find which step of a scene change blocks the main thread. Bus clock ticks. Spans nest, so a span can contain others.
+struct Ps2SpanStat
+{
+    const char *name;
+    u64 ticks;
+};
+extern Ps2SpanStat g_Ps2Spans[8];
+inline void Ps2SpanRecord(const char *name, u64 ticks)
+{
+    int weakest = 0;
+    for (int i = 0; i < 8; i++)
+    {
+        if (g_Ps2Spans[i].name == name)
+        {
+            if (ticks > g_Ps2Spans[i].ticks)
+                g_Ps2Spans[i].ticks = ticks;
+            return;
+        }
+        if (g_Ps2Spans[i].ticks < g_Ps2Spans[weakest].ticks)
+            weakest = i;
+    }
+    if (ticks > g_Ps2Spans[weakest].ticks)
+    {
+        g_Ps2Spans[weakest].name = name;
+        g_Ps2Spans[weakest].ticks = ticks;
+    }
+}
+struct Ps2SpanTimer
+{
+    const char *name;
+    u64 start;
+    explicit Ps2SpanTimer(const char *n) : name(n), start(GetTimerSystemTime()) {}
+    ~Ps2SpanTimer() { Ps2SpanRecord(name, GetTimerSystemTime() - start); }
+};
+#define PS2_SPAN_CAT2(a, b) a##b
+#define PS2_SPAN_CAT(a, b) PS2_SPAN_CAT2(a, b)
+#define PS2_SPAN(n) Ps2SpanTimer PS2_SPAN_CAT(ps2SpanTimer_, __LINE__)(n)
+#else
+#define PS2_AUD_TIME(part)
+#define PS2_LOAD_TIME(part)
+#define PS2_SPAN(n)
+#endif
+
 // Per-callback table for the chains: which callback function took how much time, summed since the last refresh.
 #define PS2_CB_SLOTS 48
 struct Ps2CbStat
@@ -63,12 +151,28 @@ inline void Ps2CbRecord(Ps2CbStat *table, void *fn, u64 ticks)
     }
 }
 
+// The longest single call of a chain callback since the panel was switched on ([0] calc, [1] draw). The per-frame
+// averages above hide one-off stalls such as a scene change that loads files; this shows which callback it was.
+struct Ps2Stall
+{
+    void *fn;
+    u64 ticks;
+};
+extern Ps2Stall g_Ps2Stall[2];
+
 typedef u32 (*Ps2ChainFn)(void *);
 inline u32 Ps2TimedChainCall(Ps2ChainFn cb, void *arg, Ps2CbStat *table)
 {
     const u64 start = SDL_GetPerformanceCounter();
     const u32 result = cb(arg);
-    Ps2CbRecord(table, (void *)cb, SDL_GetPerformanceCounter() - start);
+    const u64 ticks = SDL_GetPerformanceCounter() - start;
+    Ps2CbRecord(table, (void *)cb, ticks);
+    Ps2Stall &st = g_Ps2Stall[table == g_Ps2DrawStats ? 1 : 0];
+    if (ticks > st.ticks)
+    {
+        st.fn = (void *)cb;
+        st.ticks = ticks;
+    }
     return result;
 }
 // The chain runners set which table their callbacks are recorded in, then call every callback through CHAIN_CALL.
@@ -84,6 +188,9 @@ struct Ps2CbTableScope
 #define CHAIN_CALL(cb, arg) Ps2TimedChainCall((Ps2ChainFn)(cb), (arg), g_Ps2ActiveCbTable)
 #else
 #define PS2_TIME(slot)
+#define PS2_AUD_TIME(part)
+#define PS2_LOAD_TIME(part)
+#define PS2_SPAN(n)
 #define PS2_CB_TABLE_SCOPE(t)
 #define CHAIN_CALL(cb, arg) (cb)(arg)
 #endif

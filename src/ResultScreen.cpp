@@ -452,6 +452,14 @@ void ResultScreen::WriteScore()
     sizeOfFile = 0;
 
     fileBuffer = (u8 *)malloc(0xa0000);
+#ifdef __PS2__
+    // Out of memory (seen when a stage failed to load): writing through NULL gave TLB misses and a bad score.dat.
+    if (!fileBuffer)
+    {
+        g_GameErrorContext.Log("error : out of memory, score.dat was not written\n");
+        return;
+    }
+#endif
 
     ScoreDatRaw rawHead;
     memset(&rawHead, 0, sizeof(rawHead));
@@ -574,6 +582,14 @@ void ResultScreen::WriteScore()
     scoreDat->raw.fileLength = sizeOfFile;
     compressedBuffer = Lzss::Compress(fileBuffer + sizeof(ScoreDatRaw), scoreDat->raw.dstLen,
                                       &scoreDat->raw.srcLen);
+#ifdef __PS2__
+    if (!compressedBuffer)
+    {
+        g_GameErrorContext.Log("error : out of memory, score.dat was not written\n");
+        free(fileBuffer);
+        return;
+    }
+#endif
 
     memcpy(fileBuffer + sizeof(ScoreDatRaw), compressedBuffer, scoreDat->raw.srcLen);
     free(compressedBuffer);

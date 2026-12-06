@@ -21,6 +21,65 @@ void Ps2SetNextTexture16(bool on);       // PS2GS.cpp
 #include "ZunMath.hpp"
 #include "graphics/ZunGraphics.hpp"
 #include "utils.hpp"
+#ifdef __PS2__
+#include "Ps2Timing.hpp"
+#else
+#define PS2_LOAD_TIME(part)
+#endif
+
+#if defined(__PS2__) && !defined(TH07_PS2_NO_LOAD_PUMP)
+#include "ps2audio.hpp"
+// Measured on console: the panel showed a 3.6 s gap between two audio pumps (queue empty 8 times, the music broke up)
+// while a screen was loading; the music read itself took under 0.5 ms. Loading a JPG or an ANM is one long call, so
+// the audio is topped up from inside it: every read of the JPG decoder and every ANM entry. The mixed audio is the
+// same, only produced earlier. The rest of a load (file read, texture upload) is not covered: see "gap max" on the
+// R3 panel. TH07_PS2_NO_LOAD_PUMP removes this.
+#define PS2_LOAD_PUMP() ps2audio_pump()
+static size_t Ps2PumpRWread(SDL_RWops *ctx, void *ptr, size_t size, size_t maxnum)
+{
+    ps2audio_pump();
+    SDL_RWops *inner = (SDL_RWops *)ctx->hidden.unknown.data1;
+    return inner->read(inner, ptr, size, maxnum);
+}
+static Sint64 Ps2PumpRWseek(SDL_RWops *ctx, Sint64 offset, int whence)
+{
+    SDL_RWops *inner = (SDL_RWops *)ctx->hidden.unknown.data1;
+    return inner->seek(inner, offset, whence);
+}
+static Sint64 Ps2PumpRWsize(SDL_RWops *ctx)
+{
+    SDL_RWops *inner = (SDL_RWops *)ctx->hidden.unknown.data1;
+    return inner->size(inner);
+}
+static int Ps2PumpRWclose(SDL_RWops *ctx)
+{
+    SDL_RWops *inner = (SDL_RWops *)ctx->hidden.unknown.data1;
+    const int r = inner->close(inner);
+    SDL_FreeRW(ctx);
+    return r;
+}
+// Wraps `inner` (which it takes over); returns `inner` itself if the wrapper cannot be allocated.
+static SDL_RWops *Ps2PumpRWops(SDL_RWops *inner)
+{
+    SDL_RWops *w = SDL_AllocRW();
+    if (!w || !inner)
+    {
+        if (w)
+            SDL_FreeRW(w);
+        return inner;
+    }
+    w->read = Ps2PumpRWread;
+    w->seek = Ps2PumpRWseek;
+    w->size = Ps2PumpRWsize;
+    w->close = Ps2PumpRWclose;
+    w->write = nullptr;
+    w->type = inner->type;
+    w->hidden.unknown.data1 = inner;
+    return w;
+}
+#else
+#define PS2_LOAD_PUMP() ((void)0)
+#endif
 
 AnmManager *g_AnmManager;
 
@@ -67,6 +126,12 @@ AnmManager::AnmManager()
     this->screenshotTextureId = -1;
     memset(this->textCache, 0, sizeof(this->textCache));
     this->textureWriteGen = 0;
+#if defined(__PS2__) && !defined(TH07_PS2_NO_VB_INIT)
+    // The memset above leaves the vertex buffer pointers NULL until the first draw frame resets them. The TECHDEMO
+    // build loads a stage on the very first logic frame, and DrawLoadingSprite pushes a sprite before any reset: it
+    // was written to address 0 (TLB miss in PushSprite). TH07_PS2_NO_VB_INIT brings that back, for A/B only.
+    this->ResetVertexBuffer();
+#endif
 }
 
 AnmManager::~AnmManager()
@@ -463,6 +528,56 @@ ZunResult AnmManager::CreateEmptyTexture(i32 textureIdx, u32 width, u32 height)
     return ZUN_SUCCESS;
 }
 
+#if defined(__PS2__) && !defined(TH07_PS2_NO_ANM_TRIM)
+// PS2: after upload the pixels embedded in an ANM entry are a second copy that nothing reads again. Returns their
+// size when they are provably the tail of the entry (everything the game keeps pointing at ends before them), else 0.
+static u32 Ps2AnmPixelTail(const AnmRawEntry *e, u32 entrySize)
+{
+    const u32 tex = (u32)e->textureOffset;
+    if (!e->hasData || entrySize < sizeof(AnmRawEntry) + sizeof(ZunImageInfoEmbedded) || tex < sizeof(AnmRawEntry) ||
+        tex > entrySize - sizeof(ZunImageInfoEmbedded) || (u32)e->nameOffset >= tex || (u32)e->mipmapNameOffset >= tex)
+        return 0;
+    const ZunImageInfoEmbedded *img = (const ZunImageInfoEmbedded *)((const u8 *)e + tex);
+    if (img->format < 1 || img->format > 5 || img->width <= 0 || img->height <= 0)
+        return 0;
+    const u64 end = tex + sizeof(ZunImageInfoEmbedded) +
+                    (u64)img->width * img->height * g_TextureBytesPerPixel[img->format];
+    if (end > entrySize || entrySize - end >= 16) // something may follow the pixels: keep the whole entry
+        return 0;
+    if ((u32)e->numSprites > tex / 4 || (u32)e->numScripts > tex / 8 ||
+        sizeof(AnmRawEntry) + 4ull * e->numSprites + 8ull * e->numScripts > tex)
+        return 0;
+    const i32 *off = e->dataOffsets;
+    for (i32 i = 0; i < e->numSprites; i++, off++)
+        if ((u32)*off + (u64)sizeof(AnmRawSprite) > tex)
+            return 0;
+    for (i32 i = 0; i < e->numScripts; i++, off += 2)
+        if ((u32)off[1] >= tex)
+            return 0;
+    return entrySize - tex;
+}
+
+// Cuts the pixel tail of the entry at base+offset and slides the not yet loaded entries down over it. The cut is a
+// multiple of 16, so they keep their alignment. Returns the new file size.
+static u32 Ps2AnmDropPixels(u8 *base, u32 offset, u32 fileSize)
+{
+    AnmRawEntry *e = (AnmRawEntry *)(base + offset);
+    const u32 next = (u32)e->nextOffset;
+    if (offset >= fileSize || next > fileSize - offset)
+        return fileSize;
+    const u32 size = next ? next : fileSize - offset;
+    const u32 cut = Ps2AnmPixelTail(e, size) & ~15u;
+    if (cut == 0)
+        return fileSize;
+    if (next)
+    {
+        memmove(base + offset + size - cut, base + offset + size, fileSize - offset - size);
+        e->nextOffset = (i32)(size - cut);
+    }
+    return fileSize - cut;
+}
+#endif
+
 i32 AnmManager::LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset)
 {
     i32 res;
@@ -471,6 +586,11 @@ i32 AnmManager::LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset)
 
     entry = (AnmRawEntry *)FileSystem::OpenFile(path, 0);
     ownsMemory = 1;
+#if defined(__PS2__) && !defined(TH07_PS2_NO_ANM_TRIM)
+    u8 *const base = (u8 *)entry;
+    const u32 loadedSize = (u32)g_LastFileSize; // read now: LoadAnm may open other files
+    u32 fileSize = loadedSize;
+#endif
     i32 startIdx = anmIdx;
     if (!entry)
     {
@@ -479,15 +599,35 @@ i32 AnmManager::LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset)
     }
     while (true)
     {
-        res = LoadAnm(anmIdx, entry, spriteIdxOffset, ownsMemory);
+        {
+            PS2_LOAD_TIME(PS2_LOAD_ANM);
+            res = LoadAnm(anmIdx, entry, spriteIdxOffset, ownsMemory);
+        }
+        PS2_LOAD_PUMP();
         if (res < 0)
         {
             this->anmFiles[startIdx].childCount = anmIdx - startIdx;
             return res;
         }
         anmIdx++;
+#if defined(__PS2__) && !defined(TH07_PS2_NO_ANM_TRIM)
+        fileSize = Ps2AnmDropPixels(base, (u32)((u8 *)entry - base), fileSize);
+#endif
         if (entry->nextOffset == 0)
         {
+#if defined(__PS2__) && !defined(TH07_PS2_NO_ANM_TRIM)
+            // Sprites and scripts already point into this block, so it must shrink in place. newlib's allocator
+            // (dlmalloc) always does; if a toolchain ever moves it, stop with a message instead of using bad pointers.
+            if (fileSize < loadedSize)
+            {
+                if (realloc(base, fileSize) != base)
+                {
+                    g_GameErrorContext.Fatal("error : realloc moved %s (build with TH07_PS2_NO_ANM_TRIM)\n", path);
+                    return ZUN_ERROR;
+                }
+                Supervisor::DebugPrint("anm trim %s: freed %u KB\n", path, (loadedSize - fileSize) / 1024);
+            }
+#endif
             this->anmFiles[startIdx].childCount = anmIdx - startIdx;
             return ZUN_SUCCESS;
         }
@@ -965,9 +1105,9 @@ void AnmManager::Flush()
 
 ZunResult AnmManager::PushSprite(VertexTex1DiffuseXyzrhw *spriteVertex)
 {
-    // The buffer holds 49152 vertices (8192 sprites). It has no bound check, and vertexBufferCurPtr sits right after
-    // it in the struct: a frame with more sprites wrote past the end, overwrote the pointer itself, and the next
-    // sprites went to small addresses (TLB miss). Submit what is pending and start again from the top.
+    // Safety net: the buffer holds 49152 vertices (8192 sprites) and vertexBufferCurPtr sits right after it in the
+    // struct, so writing past the end would corrupt the pointer. Submit what is pending and start again from the top.
+    // This was not the cause of the TLB miss seen in the demo build (see the constructor).
     if (this->vertexBufferCurPtr + 6 > this->spriteVertexBuffer + ARRAY_SIZE_SIGNED(this->spriteVertexBuffer))
     {
         this->Flush();
@@ -2352,8 +2492,11 @@ void AnmManager::DrawStringFormat2(AnmVm *vm, u32 textColor, u32 outlineType, co
     vm->visible = 1;
 }
 
+static void Ps2ClearSurfaceBands(); // frees the cached bands of Ps2DrawSurfaceBands (PS2 only, empty elsewhere)
+
 ZunResult AnmManager::LoadSurface(i32 surfaceIdx, const char *path)
 {
+    Ps2ClearSurfaceBands();
     if (this->surfaces[surfaceIdx])
     {
         ReleaseSurface(surfaceIdx);
@@ -2366,28 +2509,44 @@ ZunResult AnmManager::LoadSurface(i32 surfaceIdx, const char *path)
     }
 
     SDL_RWops *rw = SDL_RWFromMem(data, g_LastFileSize);
-    SDL_Surface *surf = IMG_Load_RW(rw, 1);
+#if defined(__PS2__) && !defined(TH07_PS2_NO_LOAD_PUMP)
+    rw = Ps2PumpRWops(rw);
+#endif
+    SDL_Surface *surf;
+    {
+        PS2_LOAD_TIME(PS2_LOAD_JPG);
+        surf = IMG_Load_RW(rw, 1);
+    }
     free(data);
+    PS2_LOAD_PUMP();
 
     if (!surf)
     {
         return ZUN_ERROR;
     }
 
-    this->surfaces[surfaceIdx] = SDL_ConvertSurfaceFormat(surf, SDL_PIXELFORMAT_RGBA32, 0);
+    {
+        PS2_LOAD_TIME(PS2_LOAD_CONV);
+        this->surfaces[surfaceIdx] = SDL_ConvertSurfaceFormat(surf, SDL_PIXELFORMAT_RGBA32, 0);
+    }
     SDL_FreeSurface(surf);
+    PS2_LOAD_PUMP();
 
     this->surfaceSourceInfo[surfaceIdx].width = this->surfaces[surfaceIdx]->w;
     this->surfaceSourceInfo[surfaceIdx].height = this->surfaces[surfaceIdx]->h;
 
-    this->surfacesBis[surfaceIdx] =
-        SDL_ConvertSurfaceFormat(this->surfaces[surfaceIdx], SDL_PIXELFORMAT_RGBA32, 0);
+    {
+        PS2_LOAD_TIME(PS2_LOAD_CONV);
+        this->surfacesBis[surfaceIdx] =
+            SDL_ConvertSurfaceFormat(this->surfaces[surfaceIdx], SDL_PIXELFORMAT_RGBA32, 0);
+    }
 
     return ZUN_SUCCESS;
 }
 
 void AnmManager::ReleaseSurface(i32 surfaceIdx)
 {
+    Ps2ClearSurfaceBands(); // the cached bands point into the surface that is freed below
     if (this->surfaces[surfaceIdx])
     {
         SDL_FreeSurface(this->surfaces[surfaceIdx]);
@@ -2400,6 +2559,115 @@ void AnmManager::ReleaseSurface(i32 surfaceIdx)
     }
 }
 
+#if defined(__PS2__) && !defined(TH07_PS2_NO_SURFACE_BANDS)
+// A full-screen JPG (640x480 -> 1024x512 texture, 2 MB; the credits 640x627 -> 1024x1024, 4 MB) does not fit in the
+// ~2.3 MB of GS VRAM left after the frame buffers, so the GS read garbage (grey noise). It is drawn in bands of 64
+// rows of the source image, each a small texture: same pixels, same positions. Confirmed on console (ending, result).
+// Option TH07_PS2_BAND_CACHE keeps the bands between frames (a still image would be converted once, not 8 times a
+// frame: 33 ms on the music screen). It made the whole screen flicker on console: the 8 bands (2 MB) stay in GS VRAM
+// together with the menu textures (hypothesis: VRAM is exceeded, the gsKit source is not available here). So it is off.
+// shortcut: assumes the surface rows are contiguous (pitch == w * 4, true for SDL RGBA32) and a 1:1 vertical scale;
+// rows above the image (negative scroll) are skipped, not wrapped.
+namespace
+{
+constexpr i32 kBandRows = 64;
+struct Ps2Band
+{
+    SDL_Surface *surf;
+    void *pixels;
+    i32 top;
+    GfxTextureHandle tex;
+};
+Ps2Band g_Bands[16];
+i32 g_BandCount = 0;
+} // namespace
+
+static void Ps2ClearSurfaceBands()
+{
+    for (i32 i = 0; i < g_BandCount; i++)
+    {
+        if (g_Supervisor.gfxDevice)
+        {
+            g_Supervisor.gfxDevice->DeleteTexture(g_Bands[i].tex);
+        }
+    }
+    g_BandCount = 0;
+}
+
+static GfxTextureHandle Ps2BandTexture(SDL_Surface *surf, i32 bandTop, i32 rows)
+{
+#ifdef TH07_PS2_BAND_CACHE
+    for (i32 i = 0; i < g_BandCount; i++)
+    {
+        if (g_Bands[i].surf == surf && g_Bands[i].pixels == surf->pixels && g_Bands[i].top == bandTop)
+        {
+            return g_Bands[i].tex;
+        }
+    }
+    if (g_BandCount == (i32)(sizeof(g_Bands) / sizeof(g_Bands[0])))
+    {
+        Ps2ClearSurfaceBands();
+    }
+#endif
+    GfxTextureHandle tex = g_Supervisor.gfxDevice->CreateTexture();
+    g_Supervisor.gfxDevice->BindTexture(tex);
+    ++g_AnmManager->textureWriteGen;
+    g_Supervisor.gfxDevice->SetTextureImage(surf->w, rows, PIXEL_RGBA, PIXEL_UNSIGNED_BYTE,
+                                            (u8 *)surf->pixels + (size_t)bandTop * surf->pitch);
+#ifdef TH07_PS2_BAND_CACHE
+    g_Bands[g_BandCount++] = {surf, surf->pixels, bandTop, tex};
+#endif
+    return tex;
+}
+
+static void Ps2DrawSurfaceBands(SDL_Surface *surf, f32 x, f32 y, f32 drawW, f32 drawH, f32 u0Px, f32 u1Px, i32 srcTop)
+{
+    // Rows of the image that are shown. Rows outside it (credits scrolled past its end) are not drawn.
+    const i32 visTop = srcTop < 0 ? 0 : srcTop;
+    const i32 visBottom = srcTop + (i32)drawH < surf->h ? srcTop + (i32)drawH : surf->h;
+    if (visTop >= visBottom)
+    {
+        return; // scrolled completely past the image: nothing to draw (found by the host test)
+    }
+    for (i32 bandTop = (visTop / kBandRows) * kBandRows; bandTop < visBottom; bandTop += kBandRows)
+    {
+        const i32 rows = surf->h - bandTop < kBandRows ? surf->h - bandTop : kBandRows;
+        const i32 r0 = bandTop > visTop ? bandTop : visTop;
+        const i32 r1 = bandTop + rows < visBottom ? bandTop + rows : visBottom;
+        GfxTextureHandle tex = Ps2BandTexture(surf, bandTop, rows);
+        g_Supervisor.gfxDevice->BindTexture(tex);
+
+        VertexTex1DiffuseXyzrhw vertices[4];
+        const f32 yTop = y + (f32)(r0 - srcTop), yBottom = y + (f32)(r1 - srcTop);
+        vertices[0].pos = ZunVec3(x, yTop, 0.0f);
+        vertices[1].pos = ZunVec3(x + drawW, yTop, 0.0f);
+        vertices[2].pos = ZunVec3(x, yBottom, 0.0f);
+        vertices[3].pos = ZunVec3(x + drawW, yBottom, 0.0f);
+        vertices[0].w = vertices[1].w = vertices[2].w = vertices[3].w = 1.0f;
+        const f32 u0 = u0Px / surf->w, u1 = u1Px / surf->w;
+        const f32 v0 = (f32)(r0 - bandTop) / (f32)rows, v1 = (f32)(r1 - bandTop) / (f32)rows;
+        vertices[0].textureUV = {u0, v0};
+        vertices[1].textureUV = {u1, v0};
+        vertices[2].textureUV = {u0, v1};
+        vertices[3].textureUV = {u1, v1};
+        vertices[0].diffuse.color = vertices[1].diffuse.color = vertices[2].diffuse.color =
+            vertices[3].diffuse.color = 0xFFFFFFFF;
+        g_Supervisor.gfxDevice->DrawPrimitiveUP(PRIM_TRIANGLE_STRIP, 2, vertices, sizeof(VertexTex1DiffuseXyzrhw));
+#ifndef TH07_PS2_BAND_CACHE
+        g_Supervisor.gfxDevice->DeleteTexture(tex);
+#endif
+    }
+#ifdef TH07_PS2_BAND_CACHE
+    // The bands stay bound to the GS: make the sprite code bind its own texture again (it skips a bind when it thinks
+    // that texture is still current).
+    g_Supervisor.gfxDevice->BindTexture({0});
+    g_AnmManager->currentTexture = 0;
+#endif
+}
+#else
+static void Ps2ClearSurfaceBands() {}
+#endif
+
 void AnmManager::CopySurfaceToBackBuffer(i32 surfaceIdx, i32 left, i32 top, i32 x, i32 y)
 {
     if (!this->surfacesBis[surfaceIdx])
@@ -2408,6 +2676,21 @@ void AnmManager::CopySurfaceToBackBuffer(i32 surfaceIdx, i32 left, i32 top, i32 
     }
 
     SDL_Surface *surf = this->surfacesBis[surfaceIdx];
+
+#if defined(__PS2__) && !defined(TH07_PS2_NO_SURFACE_BANDS)
+    if (left == 0 && top == 0)
+    {
+        g_Supervisor.gfxDevice->SetDepthMask(false);
+        g_Supervisor.gfxDevice->SetBlendMode(BLEND_NONE, BLEND_NONE);
+        g_Supervisor.gfxDevice->SetColorOp(COMPONENT_RGB, COLOR_OP_MODULATE);
+        g_Supervisor.gfxDevice->SetColorOp(COMPONENT_ALPHA, COLOR_OP_MODULATE);
+        g_Supervisor.gfxDevice->Disable(CAPS_ALPHA_TEST);
+        const f32 w = (f32)this->surfaceSourceInfo[surfaceIdx].width;
+        Ps2DrawSurfaceBands(surf, (f32)x, (f32)y, w, (f32)this->surfaceSourceInfo[surfaceIdx].height, 0.0f, w, 0);
+        g_Supervisor.gfxDevice->Enable(CAPS_ALPHA_TEST);
+        return;
+    }
+#endif
 
     GfxTextureHandle tex = g_Supervisor.gfxDevice->CreateTexture();
     g_Supervisor.gfxDevice->BindTexture(tex);
@@ -2460,6 +2743,16 @@ void AnmManager::DrawEndingRect(i32 surfaceIdx, i32 rectX, i32 rectY, i32 rectLe
     SDL_Surface *surf =
         this->surfaces[surfaceIdx] ? this->surfaces[surfaceIdx] : this->surfacesBis[surfaceIdx];
 
+#if defined(__PS2__) && !defined(TH07_PS2_NO_SURFACE_BANDS)
+    g_Supervisor.gfxDevice->SetDepthMask(false);
+    g_Supervisor.gfxDevice->SetBlendMode(BLEND_NONE, BLEND_NONE);
+    g_Supervisor.gfxDevice->SetColorOp(COMPONENT_RGB, COLOR_OP_MODULATE);
+    g_Supervisor.gfxDevice->SetColorOp(COMPONENT_ALPHA, COLOR_OP_MODULATE);
+    Ps2DrawSurfaceBands(surf, (f32)rectX, (f32)rectY, (f32)width, (f32)height, (f32)rectLeft, (f32)(rectLeft + width),
+                        rectTop);
+    return;
+#endif
+
     GfxTextureHandle tex = g_Supervisor.gfxDevice->CreateTexture();
     g_Supervisor.gfxDevice->BindTexture(tex);
     ++this->textureWriteGen;
@@ -2508,6 +2801,15 @@ void AnmManager::TakeScreenshot(i32 textureId, i32 srcLeft, i32 srcTop, i32 srcW
     }
 
     Flush();
+
+#if defined(__PS2__) && !defined(TH07_PS2_NO_BLACK_CAPTURE)
+    // PS2GS::ReadPixels only returns opaque black (no GS read back), so every capture ends up black. Paint that straight
+    // into the texture: the 672 KB temporary copy threw std::bad_alloc at the start of Stage 4.
+    g_Supervisor.gfxDevice->BindTexture(this->textures[textureId]);
+    ++this->textureWriteGen;
+    g_Supervisor.gfxDevice->SetTextureSubImage(dstLeft, dstTop, dstWidth, dstHeight, nullptr);
+    return;
+#endif
 
     u32 *pixelData = new u32[srcWidth * srcHeight];
     g_Supervisor.gfxDevice->ReadPixels(srcLeft, srcTop, srcWidth, srcHeight, pixelData);

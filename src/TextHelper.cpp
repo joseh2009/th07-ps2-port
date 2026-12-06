@@ -3,7 +3,49 @@
 #include <SDL2/SDL_surface.h>
 #include <SDL2/SDL_ttf.h>
 #ifdef __PS2__
+#if defined(__PS2__) && !defined(TH07_PS2_NO_FAST_TEXT_BLIT)
+#include "Ps2TextBlit.hpp"
+#define PS2_FAST_TEXT_BLIT 1
+#endif
+#if defined(__PS2__) && !defined(TH07_PS2_NO_LOAD_PUMP)
+#include "ps2audio.hpp"
+// Every line of text is a long call (the font renderer alone takes ~70 ms, a menu draws a dozen of them) and the
+// audsrv queue holds only about 90 ms of sound. The audio is topped up before the line and again after the glyphs are
+// rendered; the mixed sound is the same, only produced earlier. TH07_PS2_NO_LOAD_PUMP removes it.
+#define PS2_TEXT_PUMP() ps2audio_pump()
+#else
+#define PS2_TEXT_PUMP() ((void)0)
+#endif
+#ifdef __PS2__
+#include "Ps2Timing.hpp"
+#else
+#define PS2_SPAN(n)
+#endif
 #include "Ps2ShiftJis.hpp"
+#if defined(__PS2__) && !defined(TH07_PS2_NO_FONT_CACHE)
+#include <kernel.h>
+#include <timer.h>
+#define PS2_RW_NOW_US() ((uint32_t)(GetTimerSystemTime() / (kBUSCLK / 1000000)))
+#include "Ps2CachedRW.hpp"
+#define PS2_FONT_CACHE 1
+#endif
+uint32_t g_Ps2FontHits, g_Ps2FontMisses, g_Ps2FontMissUs, g_Ps2FontMaxUs;
+#ifdef PS2_FONT_CACHE
+// msgothic.ttc through a block cache: 8 KB x 32 = 256 KB
+static TTF_Font *Ps2OpenFont(int size)
+{
+    SDL_RWops *rw = Ps2CachedRWFromFile("msgothic.ttc", 8192, 32);
+    if (rw)
+    {
+        TTF_Font *f = TTF_OpenFontRW(rw, 1, size); // closes rw with the font
+        if (f)
+            return f;
+    }
+    return TTF_OpenFont("msgothic.ttc", size);
+}
+#else
+#define Ps2OpenFont(size) TTF_OpenFont("msgothic.ttc", size)
+#endif
 #endif
 
 #include "GameErrorContext.hpp"
@@ -197,11 +239,17 @@ bool TextHelper::CopyTextToTexture(i32 yPos, i32 spriteWidth, i32 spriteHeight, 
     dstRect.w = spriteWidth;
     dstRect.h = fontWidth;
 
-    SDL_SoftStretchLinear(this->buffer, &srcRect, outSurface, &dstRect);
+    {
+        PS2_SPAN("text stretch");
+        SDL_SoftStretchLinear(this->buffer, &srcRect, outSurface, &dstRect);
+    }
 
-    g_Supervisor.gfxDevice->BindTexture(outTexture);
-    g_Supervisor.gfxDevice->SetTextureSubImage(0, yPos, outSurface->w, fontWidth,
-                                               outSurface->pixels);
+    {
+        PS2_SPAN("text subimage");
+        g_Supervisor.gfxDevice->BindTexture(outTexture);
+        g_Supervisor.gfxDevice->SetTextureSubImage(0, yPos, outSurface->w, fontWidth,
+                                                   outSurface->pixels);
+    }
     SDL_FreeSurface(outSurface);
     return true;
 }
@@ -214,7 +262,7 @@ ZunResult TextHelper::CreateTextBuffer()
         return ZUN_ERROR;
     }
 
-    g_Font = TTF_OpenFont("msgothic.ttc", 10);
+    g_Font = Ps2OpenFont(10);
     if (!g_Font)
     {
         g_GameErrorContext.Log("TTF_OpenFont fail : %s\n", TTF_GetError());
@@ -240,10 +288,11 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
     {
         return;
     }
+    PS2_TEXT_PUMP();
 
     if (!g_Font)
     {
-        g_Font = TTF_OpenFont("msgothic.ttc", 10);
+        g_Font = Ps2OpenFont(10);
         if (!g_Font)
         {
             g_GameErrorContext.Fatal("TTF_OpenFont fail : %s\n", TTF_GetError());
@@ -252,10 +301,15 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
         TTF_SetFontStyle(g_Font, TTF_STYLE_BOLD);
     }
 
-    TTF_SetFontSize(g_Font, fontSize);
+    {
+        PS2_SPAN("ttf setsize");
+        TTF_SetFontSize(g_Font, fontSize);
+    }
 
     char *convStr = string;
     bool needsFree = false;
+    {
+        PS2_SPAN("text sjis");
     if (!IsUtf8(string))
     {
 #ifdef __PS2__
@@ -271,12 +325,19 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
         }
     }
 
+    }
+
     SDL_Color white = {255, 255, 255, 255};
-    SDL_Surface *textSurf = TTF_RenderUTF8_Blended(g_Font, convStr, white);
+    SDL_Surface *textSurf;
+    {
+        PS2_SPAN("ttf render");
+        textSurf = TTF_RenderUTF8_Blended(g_Font, convStr, white);
+    }
     if (needsFree)
     {
         SDL_free(convStr);
     }
+    PS2_TEXT_PUMP();
     if (!textSurf)
     {
         return;
@@ -299,46 +360,62 @@ void TextHelper::RenderTextToTextureBold(i32 xPos, i32 yPos, i32 spriteWidth, i3
     }
 
     TextHelper textHelper;
-    textHelper.AllocateBuffer(dWidth, dHeight);
+    {
+        PS2_SPAN("text alloc");
+        textHelper.AllocateBuffer(dWidth, dHeight);
+    }
 
     SDL_SetSurfaceBlendMode(textSurf, SDL_BLENDMODE_BLEND);
 
     SDL_SetSurfaceColorMod(textSurf, 0, 0, 0);
     SDL_Rect dstRect;
-    if (outlineType != 0xffffffff)
     {
-        i32 dx[4] = {4, 0, 2, 2};
-        i32 dy[4] = {2, 2, 0, 4};
-        for (i32 i = 0; i < 4; i++)
-        {
-            dstRect = {xPos * 2 + dx[i], dy[i], textSurf->w, textSurf->h};
+        PS2_SPAN("text blits");
+        // textSurf has the colour modulation set before each blit (SDL_SetSurfaceColorMod); the fast path takes the
+        // same modulation as arguments and falls back to SDL_BlitSurface for anything it does not handle exactly
+        auto blit = [&](i32 x, i32 y, u8 mr, u8 mg, u8 mb) {
+#ifdef PS2_FAST_TEXT_BLIT
+            if (Ps2TextBlit(textSurf, textHelper.buffer, x, y, mr, mg, mb))
+                return;
+#endif
+            SDL_SetSurfaceColorMod(textSurf, mr, mg, mb);
+            dstRect = {x, y, textSurf->w, textSurf->h};
             SDL_BlitSurface(textSurf, NULL, textHelper.buffer, &dstRect);
-        }
-    }
-    else
-    {
-        i32 dx[4] = {3, 1, 2, 2};
-        i32 dy[4] = {2, 2, 1, 3};
-        for (i32 i = 0; i < 4; i++)
+        };
+        if (outlineType != 0xffffffff)
         {
-            dstRect = {xPos * 2 + dx[i], dy[i], textSurf->w, textSurf->h};
-            SDL_BlitSurface(textSurf, NULL, textHelper.buffer, &dstRect);
+            i32 dx[4] = {4, 0, 2, 2};
+            i32 dy[4] = {2, 2, 0, 4};
+            for (i32 i = 0; i < 4; i++)
+            {
+                blit(xPos * 2 + dx[i], dy[i], 0, 0, 0);
+            }
         }
-    }
+        else
+        {
+            i32 dx[4] = {3, 1, 2, 2};
+            i32 dy[4] = {2, 2, 1, 3};
+            for (i32 i = 0; i < 4; i++)
+            {
+                blit(xPos * 2 + dx[i], dy[i], 0, 0, 0);
+            }
+        }
 
-    u8 r = (textColor >> 16) & 0xFF;
-    u8 g = (textColor >> 8) & 0xFF;
-    u8 b_col = textColor & 0xFF;
-    SDL_SetSurfaceColorMod(textSurf, r, g, b_col);
-    dstRect = {xPos * 2 + 2, 2, textSurf->w, textSurf->h};
-    SDL_BlitSurface(textSurf, NULL, textHelper.buffer, &dstRect);
+        blit(xPos * 2 + 2, 2, (textColor >> 16) & 0xFF, (textColor >> 8) & 0xFF, textColor & 0xFF);
+    }
 
     SDL_FreeSurface(textSurf);
 
-    textHelper.InvertAlpha(0, 0, spriteWidth << 1, fontHeight * 2 + 6,
-                           (u32)(outlineType == 0xffffffff));
-    textHelper.CopyTextToTexture(yPos, spriteWidth, spriteHeight, fontHeight, fontWidth,
-                                 outTexture);
+    {
+        PS2_SPAN("text invert");
+        textHelper.InvertAlpha(0, 0, spriteWidth << 1, fontHeight * 2 + 6,
+                               (u32)(outlineType == 0xffffffff));
+    }
+    {
+        PS2_SPAN("text upload");
+        textHelper.CopyTextToTexture(yPos, spriteWidth, spriteHeight, fontHeight, fontWidth,
+                                     outTexture);
+    }
 }
 
 i32 TextHelper::GetLogicalStringWidth(const char *str)

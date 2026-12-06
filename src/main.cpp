@@ -1,3 +1,4 @@
+#include "Ps2LoadScreen.hpp"
 #include <SDL2/SDL.h>
 #include <cstdio>
 
@@ -29,6 +30,7 @@ void AnmManager::TakeScreenshotIfRequested()
 #ifdef __PS2__
 #include "Ps2Pad.hpp"
 void Ps2BootScreen(int argc, char **argv);
+void Ps2BootMark(int idx);
 void Ps2ShowExitScreen(int result);
 #endif
 
@@ -36,7 +38,9 @@ int main(int argc, char *argv[])
 {
 #ifdef __PS2__
     setbuf(stdout, NULL);
+    Ps2BootMark(0);
     Ps2BootScreen(argc, argv);
+    Ps2BootMark(1);
     if (!Ps2Pad::Init())
     {
         Supervisor::DebugPrint("main: pad init failed, the game will have no controller input\n");
@@ -47,6 +51,9 @@ int main(int argc, char *argv[])
 
     res = RENDER_RESULT_KEEP_RUNNING;
 
+#ifdef __PS2__
+    Ps2BootMark(2);
+#endif
     printf("th07 PS2: main() reached\n");
     fflush(stdout);
     if (g_Supervisor.LoadConfig("th07.cfg") != ZUN_SUCCESS)
@@ -55,6 +62,9 @@ int main(int argc, char *argv[])
         goto stop;
     }
 
+#ifdef __PS2__
+    Ps2BootMark(3);
+#endif
     GameWindow::ChecksumExecutable();
     g_GameWindow.frequency = SDL_GetPerformanceFrequency();
 
@@ -77,13 +87,21 @@ start:
         goto stop;
     }
 
+#ifdef __PS2__
+    Ps2BootMark(4);
+#endif
     printf("th07 PS2: window/backend/rendering ready\n");
     fflush(stdout);
+    PS2_LOAD(5, "AUDIO");
     if (g_SoundPlayer.InitializeSound() != ZUN_SUCCESS)
     {
         // SoundPlayer checks its engine pointer everywhere, so the game runs silently; make that visible in the log.
         Supervisor::DebugPrint("main: audio init FAILED, continuing without sound\n");
     }
+#ifdef __PS2__
+    Ps2BootMark(5);
+#endif
+    PS2_LOAD(10, "SYSTEM");
     Controller::ResetKeyboard();
     g_AnmManager = new AnmManager();
     if (!g_Supervisor.cfg.windowed)
@@ -91,6 +109,9 @@ start:
         SDL_ShowCursor(SDL_DISABLE);
     }
     res = g_Supervisor.RegisterChain();
+#ifdef __PS2__
+    Ps2BootMark(6);
+#endif
     if (res != ZUN_SUCCESS)
     {
         if (res == ZUN_ERROR)
