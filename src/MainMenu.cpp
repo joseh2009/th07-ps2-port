@@ -2448,7 +2448,7 @@ ZunResult MainMenu::ActualAddedCallback()
         GameManager::DrawLoadingSprite();
     }
     {
-        PS2_LOAD(74, "LOADING TITLE SCREEN");
+        PS2_LOAD(74, "TITLE");
         PS2_SPAN("menu title01.anm");
         if (g_AnmManager->LoadAnms(ANM_FILE_TITLE, "data/title01.anm", ANM_OFFSET_TITLE) != ZUN_SUCCESS)
         {
@@ -2460,7 +2460,7 @@ ZunResult MainMenu::ActualAddedCallback()
     {
         if (g_Supervisor.prevState != SUPERVISOR_STATE_RESULTSCREEN)
         {
-            PS2_LOAD(88, "LOADING TITLE MUSIC");
+            PS2_LOAD(88, "BGM");
             PS2_SPAN("menu LoadAudio");
             g_Supervisor.LoadAudio(8, "bgm/th07_01.mid");
         }

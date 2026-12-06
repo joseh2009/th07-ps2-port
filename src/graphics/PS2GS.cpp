@@ -224,8 +224,8 @@ ZunGraphics *PS2GS::Init()
 
 #ifndef TH07_PS2_NO_LOAD_SCREEN
     g_LoadSelf = self;
-    Ps2LoadScreen(2, "INITIALIZING GRAPHICS");
-    Ps2LoadScreen(2, "INITIALIZING GRAPHICS"); // both frame buffers
+    Ps2LoadScreen(2, "VIDEO");
+    Ps2LoadScreen(2, "VIDEO"); // both frame buffers
 #endif
     self->clipVerts.reserve(1024);
     self->texBatch.reserve(kMaxBatchVerts);
@@ -666,46 +666,42 @@ void Ps2LoadScreen(int percent, const char *label)
     gs->Test->ATE = 0;
     gs->Test->ZTST = 1; // ALWAYS
     gsKit_set_test(gs, 0);
-    gsKit_clear(gs, LsColor(0, 0, 0x40));
+    gsKit_clear(gs, LsColor(0, 0, 0));
 
-    // header bar with the title, and a highlighted tab under it (like the BIOS setup screens)
-    LsRect(gs, 0, 0, 640, 44, LsColor(0, 0, 0x78));
-    LsRect(gs, 0, 44, 640, 46, LsColor(0xA8, 0xA8, 0xA8));
-    const char *title = "TOUHOU 7 PS2 PORT";
-    LsText(gs, (640 - LsTextWidth(title, 3)) / 2, 12, 3, LsColor(0xFF, 0xFF, 0xFF), title);
-    LsRect(gs, 250, 52, 390, 76, LsColor(0, 0xA8, 0xA8));
-    LsText(gs, 250 + (140 - LsTextWidth("LOADING", 2)) / 2, 58, 2, LsColor(0, 0, 0), "LOADING");
-
-    // main panel
-    LsRect(gs, 30, 90, 610, 372, LsColor(0xA8, 0xA8, 0xA8));
-    LsRect(gs, 33, 93, 607, 369, LsColor(0, 0, 0xA0));
-
-    // step name and percentage
+    // Compact bar in the lower left corner (BIOS style): step name on the left, percentage on the right. The filled part
+    // is a blue gradient that changes colour as the load advances (blue -> cyan -> green).
+    const int bx = 12, by = 396, bw = 330, bh = 36;
+    LsRect(gs, (float)bx, (float)by, (float)(bx + bw), (float)(by + bh), LsColor(0xC0, 0xC0, 0xC0)); // frame
+    LsRect(gs, (float)(bx + 2), (float)(by + 2), (float)(bx + bw - 2), (float)(by + bh - 2), LsColor(0, 0, 0x18));
+    const int fw = (bw - 4) * percent / 100;
+    const int cols = 81; // vertical slices (4 px each), so the fill fades from dark on the left to bright on the right
+    const int sw = (bw - 4) / cols;
+    for (int i = 0; i < cols; i++)
+    {
+        const int x0 = i * sw;
+        if (x0 >= fw)
+            break;
+        const int x1 = (x0 + sw > fw) ? fw : x0 + sw;
+        const int t = percent * 255 / 100;              // overall progress decides the hue
+        const int k = 64 + i * 191 / (cols - 1);        // brightness rises along the bar
+        const int r = 0;
+        const int g = (t < 128 ? t * 2 : 255) * k / 255; // blue -> cyan
+        const int bl = (t < 128 ? 255 : 255 - (t - 128) * 2) * k / 255; // cyan -> green
+        LsRect(gs, (float)(bx + 2 + x0), (float)(by + 2), (float)(bx + 2 + x1), (float)(by + bh - 2),
+               LsColor(r, g, bl < 40 ? 40 : bl));
+        // glossy top half
+        LsRect(gs, (float)(bx + 2 + x0), (float)(by + 2), (float)(bx + 2 + x1), (float)(by + bh / 2),
+               LsColor(r + 0x18, g + 0x18 > 255 ? 255 : g + 0x18, (bl < 40 ? 40 : bl) + 0x18 > 255 ? 255 : (bl < 40 ? 40 : bl) + 0x18));
+    }
     char pct[16];
     snprintf(pct, sizeof(pct), "%d%%", percent);
-    LsText(gs, 70, 150, 3, LsColor(0xFF, 0xFF, 0xFF), label ? label : "LOADING");
-    LsText(gs, 570 - LsTextWidth(pct, 4), 214, 4, LsColor(0xFF, 0xFF, 0x55), pct);
-
-    // progress bar: white frame, blocks that change colour from red through yellow to green as it fills
-    const int bx = 70, by = 270, bw = 500, bh = 40;
-    LsRect(gs, (float)(bx - 4), (float)(by - 4), (float)(bx + bw + 4), (float)(by + bh + 4), LsColor(0xFF, 0xFF, 0xFF));
-    LsRect(gs, (float)(bx - 2), (float)(by - 2), (float)(bx + bw + 2), (float)(by + bh + 2), LsColor(0, 0, 0x28));
-    const int blocks = 25, bwid = bw / blocks;
-    const int lit = percent * blocks / 100;
-    for (int i = 0; i < lit; i++)
-    {
-        const int t = i * 255 / (blocks - 1); // 0..255 along the bar
-        const int r = t < 128 ? 255 : 255 - (t - 128) * 2;
-        const int g = t < 128 ? t * 2 : 255;
-        LsRect(gs, (float)(bx + i * bwid + 1), (float)by, (float)(bx + (i + 1) * bwid - 1), (float)(by + bh),
-               LsColor(r, g, 0x20));
-    }
-
-    // footer bar
-    LsRect(gs, 0, 404, 640, 448, LsColor(0, 0, 0x78));
-    LsRect(gs, 0, 402, 640, 404, LsColor(0xA8, 0xA8, 0xA8));
-    const char *foot = "PLEASE WAIT - LOADING GAME DATA";
-    LsText(gs, (640 - LsTextWidth(foot, 2)) / 2, 418, 2, LsColor(0xFF, 0xFF, 0xFF), foot);
+    // text with a 1 px dark shadow so it reads over both the dark and the filled part
+    const int ty = by + (bh - 14) / 2;
+    const char *lb = label ? label : "LOADING";
+    LsText(gs, bx + 11, ty + 1, 2, LsColor(0, 0, 0), lb);
+    LsText(gs, bx + 10, ty, 2, LsColor(0xFF, 0xFF, 0xFF), lb);
+    LsText(gs, bx + bw - 10 - LsTextWidth(pct, 2) + 1, ty + 1, 2, LsColor(0, 0, 0), pct);
+    LsText(gs, bx + bw - 10 - LsTextWidth(pct, 2), ty, 2, LsColor(0xFF, 0xFF, 0xFF), pct);
 
     gsKit_queue_exec(gs);
     gsKit_finish();

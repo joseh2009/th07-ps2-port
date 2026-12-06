@@ -893,7 +893,7 @@ ZunResult SoundPlayer::InitSoundBuffers()
 #endif
     for (i = 0; i < ARRAY_SIZE_SIGNED(g_SFXList); i++)
     {
-        PS2_LOAD(18 + i * 44 / ARRAY_SIZE_SIGNED(g_SFXList), "LOADING SOUND EFFECTS");
+        PS2_LOAD(18 + i * 44 / ARRAY_SIZE_SIGNED(g_SFXList), "SOUND FX");
         if (LoadSound(i, g_SFXList[i]) != ZUN_SUCCESS)
         {
             g_GameErrorContext.Log("error : Sound ファイルが読み込めない データを確認 %s\n",
