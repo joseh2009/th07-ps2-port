@@ -673,11 +673,11 @@ void Ps2LoadScreen(int percent, const char *label)
 
     // Compact bar in the lower left corner (BIOS style): step name on the left, percentage on the right. The filled part
     // is a blue gradient that changes colour as the load advances (blue -> cyan -> green).
-    const int bx = 12, by = 396, bw = 330, bh = 36;
+    const int bx = 12, by = 412, bw = 240, bh = 26;
     LsRect(gs, (float)bx, (float)by, (float)(bx + bw), (float)(by + bh), LsColor(0xC0, 0xC0, 0xC0)); // frame
     LsRect(gs, (float)(bx + 2), (float)(by + 2), (float)(bx + bw - 2), (float)(by + bh - 2), LsColor(0, 0, 0x18));
     const int fw = (bw - 4) * percent / 100;
-    const int cols = 81; // vertical slices (4 px each), so the fill fades from dark on the left to bright on the right
+    const int cols = 59; // vertical slices (4 px each), so the fill fades from dark on the left to bright on the right
     const int sw = (bw - 4) / cols;
     for (int i = 0; i < cols; i++)
     {
