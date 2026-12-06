@@ -789,6 +789,18 @@ ZunResult Supervisor::AddedCallback(Supervisor *arg)
     }
     g_AnmManager->LoadSurface(0, "data/title/th07logo.jpg");
     g_Supervisor.isInEnding = TRUE;
+#if defined(__PS2__) && !defined(TH07_PS2_CHECK_VSYNC)
+    // The PC refresh-rate probe (CheckVSync) swaps up to 1800 frames waiting for 8 samples of >= 57 fps. On the PS2 the
+    // refresh rate is fixed by the video mode and the probe never succeeds at the 30 fps present rate, so it ran all 1800
+    // frames: 88 s of the 100 s boot in the R3 BOOT timeline (dat@ 2465 ms -> sfx 91147 ms). Show the logo in both GS
+    // buffers instead and let the loading bar draw over it until the menu appears.
+    for (i = 0; i < 2; i++)
+    {
+        g_AnmManager->CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
+        g_Supervisor.gfxDevice->SwapBuffers();
+    }
+    PS2_LOAD_OVERLAY();
+#else
     if (!g_Supervisor.vsyncDisabled)
     {
         if (CheckVSync())
@@ -807,6 +819,7 @@ ZunResult Supervisor::AddedCallback(Supervisor *arg)
             i++;
         }
     }
+#endif
     g_AnmManager->ReleaseSurface(0);
     arg->isInEnding = FALSE;
     arg->renderSkipFrames = 0;
