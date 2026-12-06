@@ -791,7 +791,12 @@ ZunResult Supervisor::AddedCallback(Supervisor *arg)
     // The PC refresh-rate probe (CheckVSync) swaps up to 1800 frames of the logo waiting for 8 samples of >= 57 fps. On the
     // PS2 the refresh rate is fixed by the video mode and the probe never succeeds at the 30 fps present rate, so it ran
     // all 1800 frames: 88 s of the 100 s boot in the R3 BOOT timeline (dat@ 2465 ms -> sfx 91147 ms). Skipped, together
-    // with the logo it was drawing; the loading bar stays on screen instead.
+    // with the logo it was drawing.
+    // What the probe decided still matters: at the 30 fps present rate it never found 8 samples of >= 57 fps, so it ended
+    // with vsyncDisabled = TRUE ("forced 60 frame mode"), and GameWindow::Render paces the game with its own 60 Hz timer
+    // in that mode. v29 to v31 left the flag FALSE (the other pacing path), which is the most likely cause of the garbled
+    // picture. Set it here to get exactly what the probe used to leave behind.
+    g_Supervisor.vsyncDisabled = TRUE;
     g_Supervisor.isInEnding = TRUE;
 #else
     g_AnmManager->LoadSurface(0, "data/title/th07logo.jpg");
