@@ -877,8 +877,18 @@ i32 Player::CalcDamageToEnemy(ZunVec3 *center, ZunVec3 *size, i32 *param_3)
     return damage;
 }
 
+// Set by BulletManager::OnUpdate while it knows that no bomb clear box is active (checked once per update): every bullet
+// calls CalcBombCollision twice (graze and hit box), and each call walked all 96 boxes only to find nothing.
+bool g_Ps2NoBombBoxes = false;
+
 i32 Player::CalcBombCollision(ZunVec3 *center, ZunVec3 *size)
 {
+#ifndef TH07_PS2_NO_BOMBBOX_SKIP
+    if (g_Ps2NoBombBoxes)
+    {
+        return 0; // the loop below would find no box and return 0 too
+    }
+#endif
     BombClearBox *bombProjectile;
     i32 i;
     ZunVec3 bulletBottomRight;

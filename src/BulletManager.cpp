@@ -840,6 +840,8 @@ void Bullet::UpdateBulletBounce()
     }
 }
 
+extern bool g_Ps2NoBombBoxes; // Player.cpp
+
 u32 BulletManager::OnUpdate(BulletManager *arg)
 {
     PS2_TIME(PS2_T_BULLET_UPD);
@@ -861,6 +863,18 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
     }
 
     g_ItemManager.OnUpdate();
+#ifndef TH07_PS2_NO_BOMBBOX_SKIP
+    // No bomb is clearing bullets in most frames: tell CalcBombCollision (called twice per bullet) not to walk the boxes.
+    g_Ps2NoBombBoxes = true;
+    for (i = 0; i < ARRAY_SIZE_SIGNED(g_Player.bombClearBoxes); i++)
+    {
+        if (g_Player.bombClearBoxes[i].size.x != 0.0f || g_Player.bombClearBoxes[i].radius != 0.0f)
+        {
+            g_Ps2NoBombBoxes = false;
+            break;
+        }
+    }
+#endif
     arg->bulletCount = 0;
     arg->bulletsPtrs[5] = NULL;
     arg->bulletsPtrs[4] = NULL;
@@ -1051,6 +1065,9 @@ u32 BulletManager::OnUpdate(BulletManager *arg)
         bullet--;
     }
 
+#ifndef TH07_PS2_NO_BOMBBOX_SKIP
+    g_Ps2NoBombBoxes = false;
+#endif
     laser = arg->lasers;
     for (i = 0; i < ARRAY_SIZE_SIGNED(arg->lasers); i++, laser++)
     {
