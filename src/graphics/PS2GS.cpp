@@ -31,6 +31,14 @@ static PS2GS *g_LoadSelf = nullptr; // for Ps2LoadScreen, defined further down
 #define TH07_FB_PSM GS_PSM_CT16
 #endif
 
+// Texture filter. Bilinear costs the GS extra time on every textured pixel; TH07_PS2_NEAREST_FILTER uses point sampling
+// (test build: sprites drawn scaled or rotated look blockier, 1:1 sprites look the same).
+#ifdef TH07_PS2_NEAREST_FILTER
+#define TH07_PS2_TEX_FILTER GS_FILTER_NEAREST
+#else
+#define TH07_PS2_TEX_FILTER GS_FILTER_LINEAR
+#endif
+
 // Everything is uploaded as RGBA32 (alpha scaled to the GS range 0..128)
 #define TH07_TEX_PSM GS_PSM_CT32
 
@@ -959,7 +967,7 @@ void PS2GS::SetTextureImage(u32 width, u32 height, PixelFormat fmt, PixelDataTyp
     tex->gs.Width = w;
     tex->gs.Height = h;
     tex->gs.PSM = psm;
-    tex->gs.Filter = GS_FILTER_LINEAR;
+    tex->gs.Filter = TH07_PS2_TEX_FILTER;
     tex->alive = true;
 
     if (data)
@@ -1259,7 +1267,7 @@ void PS2GS::FlushBatch(bool textured)
         if (uvBatch.empty())
             return;
         ApplyRenderState();
-        boundTexture->gs.Filter = GS_FILTER_LINEAR;
+        boundTexture->gs.Filter = TH07_PS2_TEX_FILTER;
         g_Ps2BindsThisFrame++;
         boundTexture->queuedEpoch = g_QueueEpoch;
         gsKit_TexManager_bind(gs, &boundTexture->gs);
@@ -1276,7 +1284,7 @@ void PS2GS::FlushBatch(bool textured)
 
     if (textured)
     {
-        boundTexture->gs.Filter = GS_FILTER_LINEAR;
+        boundTexture->gs.Filter = TH07_PS2_TEX_FILTER;
         g_Ps2BindsThisFrame++;
         boundTexture->queuedEpoch = g_QueueEpoch;
         gsKit_TexManager_bind(gs, &boundTexture->gs);
