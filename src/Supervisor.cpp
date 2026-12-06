@@ -89,6 +89,16 @@ static bool g_Ps2DiagOn = true; // demo build: panel on from the start
 #else
 static bool g_Ps2DiagOn = false;
 #endif
+static int g_Ps2DiagPage = 0; // 0 = panel off; R3 steps through the pages and back to off
+#ifdef TH07_PS2_TECHDEMO
+static int g_Ps2DiagPageInit = (g_Ps2DiagPage = 1);
+#endif
+#ifdef TH07_PS2_AUDIO_PROFILE
+#define PS2_DIAG_PAGES 3
+#else
+#define PS2_DIAG_PAGES 1
+#endif
+static char s_StatusBuffer[96]; // start-up status line, shown inside the panel (and alone when something failed)
 static f32 g_Ps2DiagFps = 0.0f;
 static u32 g_Ps2DiagStamp = 0; // bumped at each fps update: tells the panel that its values changed
 static f64 g_Ps2DiagGsMs = 0.0;
@@ -1216,34 +1226,16 @@ LAB_00439350:
         fpsCounterPos.x = 512.0f;
         fpsCounterPos.y = 464.0f;
         fpsCounterPos.z = 0.0f;
-        g_AsciiManager.AddString(&fpsCounterPos, g_FpsCounterBuffer);
-#if defined(__PS2__) && defined(TH07_PS2_AUDIO_PROFILE)
-        {
-            // Boot timeline (ms since main), shown for the first ~40 s of the game: where the start-up time goes
-            PS2_BOOT_MARK(11);
-            static int s_bootShown = 0;
-            if (s_bootShown < 1200)
-            {
-                s_bootShown++;
-                const unsigned *b = g_Ps2BootMs;
-                char l1[100], l2[100];
-                snprintf(l1, sizeof(l1), "BOOT scr %u pad %u cfg %u gfx %u snd %u", b[1], b[2], b[3], b[4], b[5]);
-                snprintf(l2, sizeof(l2), "reg %u dat@%u sfx %u-%u txt %u rdy %u", b[6], b[7], b[8], b[9], b[10], b[11]);
-                ZunVec3 bp;
-                bp.x = 16.0f;
-                bp.y = 440.0f;
-                bp.z = 0.0f;
-                g_AsciiManager.AddString(&bp, l1);
-                bp.y = 452.0f;
-                g_AsciiManager.AddString(&bp, l2);
-            }
-        }
+#ifndef __PS2__
+        g_AsciiManager.AddString(&fpsCounterPos, g_FpsCounterBuffer); // on PS2 this text is a line of the R3 panel
+#endif
+#ifdef __PS2__
+        PS2_BOOT_MARK(11);
 #endif
 #ifdef __PS2__
         // Start-up status, top left. Shown whatever the controller does, so it tells whether the files and the pad
         // were set up even when no buttons work.
         {
-            static char s_StatusBuffer[96];
             const char *padText = "NOT TRIED";
             if (g_Ps2PadInit == 1)
                 padText = "NO MODULES";
@@ -1261,7 +1253,11 @@ LAB_00439350:
             statusPos.z = 0.0f;
             u32 savedColor = g_AsciiManager.color;
             g_AsciiManager.color = 0xffffffff;
-            g_AsciiManager.AddString(&statusPos, s_StatusBuffer);
+            // The panel shows this line itself. With the panel off it only appears when the files or the pad failed,
+            // so a controller that does not work still tells why.
+            const bool statusProblem = !g_Ps2FilesOk || (g_Ps2PadInit != 3 && g_Ps2PadInit != 4);
+            if (!g_Ps2DiagOn && statusProblem)
+                g_AsciiManager.AddString(&statusPos, s_StatusBuffer);
 #ifdef TH07_PS2_TECHDEMO
             // Demo build: the stage frame, to compare two builds at the same point of a replay. Inside the play area
             // and below the panel: at the end of the status line it was off screen, and the demo build does not redraw
@@ -1282,7 +1278,8 @@ LAB_00439350:
             const bool padValid = (g_Ps2PadHeld & 0x30000) == 0;
             if (padValid && (g_Ps2PadHeld & 0x0004) && !(s_prevHeld & 0x0004) && (s_prevHeld & 0x30000) == 0)
             {
-                g_Ps2DiagOn = !g_Ps2DiagOn;
+                g_Ps2DiagPage = (g_Ps2DiagPage + 1) % (PS2_DIAG_PAGES + 1);
+                g_Ps2DiagOn = g_Ps2DiagPage != 0;
 #ifdef TH07_PS2_AUDIO_PROFILE
                 g_Ps2Stall[0] = g_Ps2Stall[1] = Ps2Stall{nullptr, 0};
 #ifdef TH07_PS2_AUDIO_PROFILE
@@ -1304,7 +1301,7 @@ LAB_00439350:
 #endif
         if (g_Ps2DiagOn)
         {
-            static char s_Diag[34][100];
+            static char s_Diag[40][100];
 #ifdef TH07_PS2_AUDIO_PROFILE
             const int baseLines = 32;
 #else
@@ -1395,6 +1392,19 @@ LAB_00439350:
                                 (f64)g_Ps2Spans[2 * k + 1].ticks * ld);
                 }
 #endif
+                snprintf(s_Diag[34], sizeof(s_Diag[34]), "%s", s_StatusBuffer);
+                snprintf(s_Diag[35], sizeof(s_Diag[35]), "COUNTER %s", g_FpsCounterBuffer);
+#ifdef TH07_PS2_AUDIO_PROFILE
+                {
+                    const unsigned *b = g_Ps2BootMs;
+                    snprintf(s_Diag[36], sizeof(s_Diag[36]), "scr %u pad %u cfg %u gfx %u snd %u", b[1], b[2], b[3], b[4],
+                             b[5]);
+                    snprintf(s_Diag[37], sizeof(s_Diag[37]), "reg %u dat@%u sfx %u-%u txt %u rdy %u", b[6], b[7], b[8],
+                             b[9], b[10], b[11]);
+                    snprintf(s_Diag[38], sizeof(s_Diag[38]), "FONT cache miss %u slowest %u ms", g_Ps2FontMisses,
+                             g_Ps2FontMaxUs / 1000);
+                }
+#endif
                 sprintf(s_Diag[13], "DRAW callbacks (address, ms/frame):");
                 for (int k = 0; k < 6; k++)
                 {
@@ -1405,13 +1415,42 @@ LAB_00439350:
                         sprintf(s_Diag[14 + k], "  -");
                 }
             }
+            // Pages, so nothing runs off the bottom of the screen. R3 steps 1 -> 2 -> 3 -> off.
+            static const short kPageVideo[] = {34, 35, 0, 1, 2, 3, 20, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, -1};
+#ifdef TH07_PS2_AUDIO_PROFILE
+#ifdef TH07_PS2_HYBRID_FPS
+            static const short kPageAudio[] = {21, 22, 24, 27, 25, 26, 32, 33, -1};
+#else
+            static const short kPageAudio[] = {21, 22, 24, 27, 25, 26, -1};
+#endif
+            static const short kPageLoad[] = {28, 29, 30, 31, 38, 36, 37, -1};
+            static const short *const kPages[PS2_DIAG_PAGES] = {kPageVideo, kPageAudio, kPageLoad};
+            static const char *const kTitles[PS2_DIAG_PAGES] = {"R3 1/3 VIDEO AND SYSTEM", "R3 2/3 AUDIO AND MUSIC",
+                                                                "R3 3/3 LOADING AND BOOT"};
+#else
+            static const short *const kPages[PS2_DIAG_PAGES] = {kPageVideo};
+            static const char *const kTitles[PS2_DIAG_PAGES] = {"R3 VIDEO AND SYSTEM"};
+#endif
+            (void)diagLines;
+            int page = g_Ps2DiagPage - 1;
+            if (page < 0)
+                page = 0;
+            if (page >= PS2_DIAG_PAGES)
+                page = PS2_DIAG_PAGES - 1;
             ZunVec3 diagPos;
             diagPos.z = 0.0f;
-            for (int i = 0; i < diagLines; i++)
+            diagPos.x = 8.0f;
+            diagPos.y = 8.0f;
+            const u32 savedDiagColor = g_AsciiManager.color;
+            g_AsciiManager.color = 0xffffff55; // page title in yellow
+            g_AsciiManager.AddString(&diagPos, kTitles[page]);
+            g_AsciiManager.color = savedDiagColor;
+            int row = 0;
+            for (const short *ix = kPages[page]; *ix >= 0; ix++, row++)
             {
                 diagPos.x = 8.0f;
-                diagPos.y = 24.0f + 14.0f * i;
-                g_AsciiManager.AddString(&diagPos, s_Diag[i]);
+                diagPos.y = 24.0f + 14.0f * row;
+                g_AsciiManager.AddString(&diagPos, s_Diag[*ix]);
             }
         }
 #endif
