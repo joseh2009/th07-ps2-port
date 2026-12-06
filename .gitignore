@@ -17,3 +17,8 @@ src/custom/i18n.hpp
 
 obj/
 *.elf
+
+# game data is never committed (th07.dat is for local reference only)
+th07.dat
+*.dat
+msgothic.ttc
