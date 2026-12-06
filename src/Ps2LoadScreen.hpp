@@ -1,10 +1,14 @@
 #pragma once
 
-// Start-up loading screen (BIOS style), drawn by the PS2 GS backend. PS2_LOAD(percent, label) updates it; it does nothing
-// on other platforms and after the title screen has finished loading for the first time.
-#ifdef __PS2__
+// Start-up loading bar (BIOS style), drawn by the PS2 GS backend. It is OFF by default: with the start-up probe gone the
+// boot takes a few seconds and the bar was not needed. Build with TH07_PS2_LOAD_SCREEN to get it back.
+#if !defined(TH07_PS2_LOAD_SCREEN) && !defined(TH07_PS2_NO_LOAD_SCREEN)
+#define TH07_PS2_NO_LOAD_SCREEN
+#endif
+
+#if defined(__PS2__) && !defined(TH07_PS2_NO_LOAD_SCREEN)
 void Ps2LoadScreen(int percent, const char *label);
-void Ps2LoadScreenOverlay(); // re-arm the bar for a stage/menu load and draw it over the game's loading image
+void Ps2LoadScreenOverlay();
 #define PS2_LOAD(p, l) Ps2LoadScreen((p), (l))
 #define PS2_LOAD_OVERLAY() Ps2LoadScreenOverlay()
 #else
