@@ -2544,6 +2544,30 @@ ZunResult AnmManager::LoadSurface(i32 surfaceIdx, const char *path)
     return ZUN_SUCCESS;
 }
 
+ZunResult AnmManager::LoadSurfaceFromMemory(i32 surfaceIdx, const void *data, i32 size)
+{
+    Ps2ClearSurfaceBands();
+    if (this->surfaces[surfaceIdx])
+    {
+        ReleaseSurface(surfaceIdx);
+    }
+    SDL_Surface *surf = IMG_Load_RW(SDL_RWFromConstMem(data, size), 1);
+    if (!surf)
+    {
+        return ZUN_ERROR;
+    }
+    this->surfaces[surfaceIdx] = SDL_ConvertSurfaceFormat(surf, SDL_PIXELFORMAT_RGBA32, 0);
+    SDL_FreeSurface(surf);
+    if (!this->surfaces[surfaceIdx])
+    {
+        return ZUN_ERROR;
+    }
+    this->surfaceSourceInfo[surfaceIdx].width = this->surfaces[surfaceIdx]->w;
+    this->surfaceSourceInfo[surfaceIdx].height = this->surfaces[surfaceIdx]->h;
+    this->surfacesBis[surfaceIdx] = SDL_ConvertSurfaceFormat(this->surfaces[surfaceIdx], SDL_PIXELFORMAT_RGBA32, 0);
+    return ZUN_SUCCESS;
+}
+
 void AnmManager::ReleaseSurface(i32 surfaceIdx)
 {
     Ps2ClearSurfaceBands(); // the cached bands point into the surface that is freed below

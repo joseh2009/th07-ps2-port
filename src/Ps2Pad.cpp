@@ -2,6 +2,8 @@
 #include "Ps2Pad.hpp"
 #include "Controller.hpp"
 #include "Ps2Timing.hpp"
+#include "Supervisor.hpp"
+#include "Ps2PadMap.hpp"
 
 #include <cstdio>
 #include <libpad.h>
@@ -88,6 +90,13 @@ bool Ps2Pad::Init()
     return true;
 }
 
+static u32 s_RawMask = 0; // bit i set = pad input i is held (see the index list in GetButtons)
+
+u32 Ps2Pad::GetRawMask()
+{
+    return s_RawMask;
+}
+
 static int s_stuckFrames = 0; // frames in a state other than stable / find
 
 u16 Ps2Pad::GetButtons()
@@ -152,6 +161,36 @@ u16 Ps2Pad::GetButtons()
         out |= TH_BUTTON_LEFT;
     if (held & PAD_RIGHT)
         out |= TH_BUTTON_RIGHT;
+#ifndef TH07_PS2_FIXED_PAD
+    // Customisable layout. The 22 pad inputs have fixed indices (the numbers on the legend drawn in Key Config):
+    // 0-3 Cross/Circle/Square/Triangle, 4-7 d-pad Down/Right/Left/Up, 8-11 right stick Down/Right/Left/Up,
+    // 12-15 left stick Down/Right/Left/Up, 16 L1, 17 L2, 18 Start, 19 R1, 20 R2, 21 Select.
+    // The d-pad and the left stick always move (menus need them); Start is always Enter.
+    u32 mask = 0;
+    static const u16 s_bit[22] = {PAD_CROSS, PAD_CIRCLE, PAD_SQUARE, PAD_TRIANGLE, PAD_DOWN, PAD_RIGHT, PAD_LEFT,
+                                  PAD_UP,    0,          0,          0,            0,        0,         0,
+                                  0,         0,          PAD_L1,     PAD_L2,       PAD_START, PAD_R1,   PAD_R2,
+                                  PAD_SELECT};
+    for (int i = 0; i < 22; i++)
+        if (s_bit[i] && (held & s_bit[i]))
+            mask |= 1u << i;
+    if (pad.mode >> 4 == 0x7 || pad.mode >> 4 == 0x5)
+    {
+        const int dz = STICK_DEADZONE;
+        if (pad.rjoy_v > 128 + dz) mask |= 1u << 8;
+        if (pad.rjoy_h > 128 + dz) mask |= 1u << 9;
+        if (pad.rjoy_h < 128 - dz) mask |= 1u << 10;
+        if (pad.rjoy_v < 128 - dz) mask |= 1u << 11;
+        if (pad.ljoy_v > 128 + dz) mask |= 1u << 12;
+        if (pad.ljoy_h > 128 + dz) mask |= 1u << 13;
+        if (pad.ljoy_h < 128 - dz) mask |= 1u << 14;
+        if (pad.ljoy_v < 128 - dz) mask |= 1u << 15;
+    }
+    s_RawMask = mask;
+    out |= Ps2PadApplyMapping(mask, g_Supervisor.cfg.controllerMapping);
+    if (held & PAD_START)
+        out |= TH_BUTTON_ENTER;
+#else
     // Layout: Cross = shoot/confirm (Z), Circle = bomb/cancel (X), L1 = focus (Shift), R1 = skip dialogue (Ctrl),
     // Select = pause/back (Esc), Start = Enter. Cancel in menus is MENU|BOMB, so Circle and Select both back out.
     if (held & PAD_CROSS)
@@ -166,6 +205,7 @@ u16 Ps2Pad::GetButtons()
         out |= TH_BUTTON_MENU;
     if (held & PAD_START)
         out |= TH_BUTTON_ENTER;
+#endif
 
     if (pad.mode >> 4 == 0x7 || pad.mode >> 4 == 0x5) // analog stick mirrors the d-pad
     {

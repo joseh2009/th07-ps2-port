@@ -19,6 +19,14 @@
 #include "ReplayManager.hpp"
 #include "ScreenEffect.hpp"
 #include "SoundPlayer.hpp"
+#if defined(__PS2__) && !defined(TH07_PS2_NO_PAD_LEGEND)
+#include "Ps2PadLegend.inc"
+#define TH07_PS2_PAD_LEGEND_SURFACE (MAX_SURFACES - 1) // slot 0 is the menu background; this one is only the legend
+#ifndef TH07_PS2_PAD_LEGEND_X
+#define TH07_PS2_PAD_LEGEND_X 476
+#define TH07_PS2_PAD_LEGEND_Y 118
+#endif
+#endif
 #include "Supervisor.hpp"
 #include "ZunResult.hpp"
 #include "dxutil.hpp"
@@ -2287,6 +2295,24 @@ u32 MainMenu::OnDraw(MainMenu *arg)
 
     g_AnmManager->SetTexture(0);
     g_AnmManager->CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
+#ifdef TH07_PS2_PAD_LEGEND_SURFACE
+    // Key Config: the pad legend (embedded in the ELF) shows which number is which button. Loaded on entering the
+    // screen, freed on leaving it, so it costs about 150 KB only while it is on screen.
+    if (arg->menuState == MENU_STATE_KEY_CONFIG)
+    {
+        if (!g_AnmManager->surfacesBis[TH07_PS2_PAD_LEGEND_SURFACE])
+        {
+            g_AnmManager->LoadSurfaceFromMemory(TH07_PS2_PAD_LEGEND_SURFACE, g_Ps2PadLegendPng,
+                                                (i32)sizeof(g_Ps2PadLegendPng));
+        }
+        g_AnmManager->CopySurfaceToBackBuffer(TH07_PS2_PAD_LEGEND_SURFACE, 0, 0, TH07_PS2_PAD_LEGEND_X,
+                                              TH07_PS2_PAD_LEGEND_Y);
+    }
+    else if (g_AnmManager->surfacesBis[TH07_PS2_PAD_LEGEND_SURFACE])
+    {
+        g_AnmManager->ReleaseSurface(TH07_PS2_PAD_LEGEND_SURFACE);
+    }
+#endif
     switch (arg->menuState)
     {
     case MENU_STATE_SELECT_REPLAY:

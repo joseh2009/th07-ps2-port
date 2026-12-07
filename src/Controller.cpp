@@ -8,6 +8,9 @@
 #include "Supervisor.hpp"
 #include "inttypes.hpp"
 #include "utils.hpp"
+#ifdef __PS2__
+#include "Ps2PadMap.hpp"
+#endif
 
 static u16 g_AutoFocusTimer;
 
@@ -141,6 +144,17 @@ u8 *Controller::GetControllerState()
 {
     memset(g_ControllerData, 0, sizeof(g_ControllerData));
 
+#if defined(__PS2__) && !defined(TH07_PS2_FIXED_PAD)
+    // Key Config reads the pad directly: byte i is 0x80 while pad input i (0-21) is held. The d-pad and the left
+    // stick are left out because they always move the cursor and cannot be assigned.
+    {
+        const u32 mask = Ps2Pad::GetRawMask();
+        for (int i = 0; i < PS2_PAD_INPUTS; i++)
+            if (Ps2PadIndexAssignable(i) && (mask & (1u << i)))
+                g_ControllerData[i] = 0x80;
+        return g_ControllerData;
+    }
+#endif
     if (!g_Supervisor.controller)
     {
         return g_ControllerData;
