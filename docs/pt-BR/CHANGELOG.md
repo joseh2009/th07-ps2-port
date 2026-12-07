@@ -14,6 +14,6 @@ Versões entregues como ELF durante o trabalho no branch `ps2-otim-3`. Nada daqu
 | v33 | GS pipeline (teste) | Sim: título sem logo e sem texto; marcado como quebrado |
 | **v34** | v32 mais o atalho das caixas de bomba no cálculo das balas | Sim: FPS de 40 para 56 numa cena de balas; `BulletManager::OnUpdate` de 10,7 ms para 1,6 a 2,1 ms |
 | v35 | Filtro nearest (teste, `TH07_PS2_NEAREST_FILTER`) | Inconclusivo (cena diferente); descartado |
-| v36 | Controles do joystick personalizáveis no Key Config e sprites dos botões embutidos no ELF (a v37 os mostra no lugar dos números) (`TH07_PS2_FIXED_PAD` volta ao layout fixo antigo, `TH07_PS2_NO_PAD_LEGEND` tira a legenda) | Ainda não testado no console |
+| v36 | Controles do joystick personalizáveis no Key Config e sprites dos botões embutidos no ELF (a v37 os mostra no lugar dos números; v38: fundo transparente, e a troca é em dois passos: X na linha, depois o novo botão) (`TH07_PS2_FIXED_PAD` volta ao layout fixo antigo, `TH07_PS2_NO_PAD_LEGEND` tira a legenda) | Ainda não testado no console |
 
 Estável recomendada: **v34** (a v36 é a v34 mais os controles, aguardando teste no console).

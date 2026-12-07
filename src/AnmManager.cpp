@@ -2756,6 +2756,8 @@ void AnmManager::CopySurfaceToBackBuffer(i32 surfaceIdx, i32 left, i32 top, i32 
     g_Supervisor.gfxDevice->DeleteTexture(tex);
 }
 
+bool g_Ps2SurfaceRectAlpha = false; // DrawEndingRect blends with the image alpha (Key Config button icons)
+
 void AnmManager::DrawEndingRect(i32 surfaceIdx, i32 rectX, i32 rectY, i32 rectLeft, i32 rectTop,
                                 i32 width, i32 height)
 {
@@ -2769,7 +2771,10 @@ void AnmManager::DrawEndingRect(i32 surfaceIdx, i32 rectX, i32 rectY, i32 rectLe
 
 #if defined(__PS2__) && !defined(TH07_PS2_NO_SURFACE_BANDS)
     g_Supervisor.gfxDevice->SetDepthMask(false);
-    g_Supervisor.gfxDevice->SetBlendMode(BLEND_NONE, BLEND_NONE);
+    if (g_Ps2SurfaceRectAlpha)
+        g_Supervisor.gfxDevice->SetBlendMode(BLEND_ALPHA, BLEND_ALPHA);
+    else
+        g_Supervisor.gfxDevice->SetBlendMode(BLEND_NONE, BLEND_NONE);
     g_Supervisor.gfxDevice->SetColorOp(COMPONENT_RGB, COLOR_OP_MODULATE);
     g_Supervisor.gfxDevice->SetColorOp(COMPONENT_ALPHA, COLOR_OP_MODULATE);
     Ps2DrawSurfaceBands(surf, (f32)rectX, (f32)rectY, (f32)width, (f32)height, (f32)rectLeft, (f32)(rectLeft + width),

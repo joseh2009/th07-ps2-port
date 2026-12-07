@@ -35,7 +35,7 @@ Put `th07.elf` next to **your own legitimate copy** of the game data and start i
 Progress is printed to the EE console (`th07 PS2: ...`, `LOG:`, `FATAL:`). The screen flashes dark blue for 1.5 s on
 start: if you see that and then black, the GS backend works and the problem is data files / paths (see the log).
 Controls: standard pad. Defaults: Cross = shoot/confirm, Circle = bomb/back, L1 = focus, R1 = skip dialogue, Select = pause/back,
-Start = Enter. They can be changed in the game's own **Options > Key Config** screen: put the cursor on an action and press the
+Start = Enter. They can be changed in the game's own **Options > Key Config** screen: put the cursor on an action, press **Cross** (the icon goes blank), then press the
 pad button you want (the row shows the sprite of the assigned button instead of a number; a button already in use is swapped).
 The d-pad and the left stick always move and cannot be assigned. The layout is saved in the config file. The button sprites are embedded in the ELF
 (`tools/make_pad_legend.py` builds `src/Ps2PadLegend.inc` from a sheet).
