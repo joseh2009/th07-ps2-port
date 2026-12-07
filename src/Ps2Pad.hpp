@@ -8,5 +8,6 @@ namespace Ps2Pad
 {
 bool Init();
 u16 GetButtons(); // TH_BUTTON_* bit mask
+u32 GetRawMask();  // bit i = pad input i held (Key Config indices 0-21), updated by GetButtons
 } // namespace Ps2Pad
 #endif

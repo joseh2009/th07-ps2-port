@@ -34,7 +34,11 @@ Put `th07.elf` next to **your own legitimate copy** of the game data and start i
 
 Progress is printed to the EE console (`th07 PS2: ...`, `LOG:`, `FATAL:`). The screen flashes dark blue for 1.5 s on
 start: if you see that and then black, the GS backend works and the problem is data files / paths (see the log).
-Controls: standard pad (cross = shoot, circle = bomb, ...).
+Controls: standard pad. Defaults: Cross = shoot/confirm, Circle = bomb/back, L1 = focus, R1 = skip dialogue, Select = pause/back,
+Start = Enter. They can be changed in the game's own **Options > Key Config** screen: put the cursor on an action, press **Cross** (the icon goes blank), then press the
+pad button you want (the row shows the sprite of the assigned button instead of a number; a button already in use is swapped).
+The d-pad and the left stick always move and cannot be assigned. The layout is saved in the config file. The button sprites are embedded in the ELF
+(`tools/make_pad_legend.py` builds `src/Ps2PadLegend.inc` from a sheet).
 
 ## Known limitations
 
@@ -85,6 +89,8 @@ presentation and has no L3 menu.
 | `TH07_PS2_CHECK_VSYNC` | off | Runs the PC refresh-rate probe at start-up again | Up to 1800 frames (about 88 s measured on console) | By default the probe is skipped on PS2 and the logo it drew is skipped too; the loading bar stays on screen until the menu appears. |
 | `TH07_PS2_GS_PIPELINE` | off | The EE builds the next frame while the GS draws the previous one (SwapBuffers waits for the previous frame, flips and kicks the new one without waiting). Meant for heavy bullet scenes: the R3 panel showed calc 11.5 ms x2 + draw 14 ms + GS wait 14.7 ms = about 50 ms per presented frame at 30 fps, so only 40 logic ticks/s; the GS wait is the part that can overlap | **Known broken on console (v33 test): the title screen came up without the title logo and menu text.** Do not use until the cause is found. Costs one frame of latency. Textures are protected with `PS2_WAIT_FOR_GS()` before they are changed or freed, but this has not been tried on a console: look for garbled text or textures. The GS ms line in R3 then shows only the wait for the previous frame |
 | `TH07_PS2_NO_BOMBBOX_SKIP` | off (the skip is on) | Turns off the bomb-box shortcut: `BulletManager::OnUpdate` checks once per update whether any of the 96 bomb clear boxes is active and, if none is, `Player::CalcBombCollision` returns 0 at once instead of walking all 96 boxes for every bullet (it was called twice per bullet: graze and hit box) | Same result by construction: the walk would find no box. Meant to cut part of the 10.7 ms `BulletManager::OnUpdate` seen on the R3 panel in heavy scenes; the gain is not measured on console yet |
+| `TH07_PS2_FIXED_PAD` | off | Old fixed pad layout; Key Config does nothing | Buttons cannot be remapped | Fallback if the customisable layout misbehaves on a console |
+| `TH07_PS2_NO_PAD_LEGEND` | off | Does not draw the embedded button sprites in Key Config (the numbers stay hidden, so rows look empty) | No button shown on that screen | Use if the sprites are misplaced (offset from the old digits: `TH07_PS2_ICON_DX/DY`, default 0,-2) |
 | `TH07_PS2_NEAREST_FILTER` | off | Point sampling instead of bilinear for every texture | Scaled or rotated sprites and the stage background look blockier | Test build for heavy scenes where the R3 panel shows GS at 25 ms per frame while the bullet update is only 1.6 ms. Whether it helps is not known: it depends on whether the GS is limited by texture fill rate (not measured) |
 | `TH07_PS2_FLUSH_AFTER_BULLETS` | off | Time bullet / item vertex work in `BulletManager::OnDraw` instead of `OnDrawPopups` | Measurement only |
 | `TH07_PS2_PANEL_EVERY_FRAME` | off | Format the R3 panel text every frame (old behaviour) | Measurement only. PCSX2: `Supervisor::OnDraw` 0.73 ms with it, 0.13 ms without (one sample each) |

@@ -26,8 +26,16 @@
 #include "dxutil.hpp"
 #include "graphics/ZunGraphics.hpp"
 #include "pbg4/Pbg4Archive.hpp"
+#ifdef __PS2__
+#include "Ps2PadMap.hpp"
+#endif
 
+#if defined(__PS2__) && !defined(TH07_PS2_FIXED_PAD)
+// PS2 defaults, in the pad input indices of Ps2PadMap.hpp: Cross shoots, Circle bombs, L1 focus, Select menu, R1 skip
+ControllerMapping g_ControllerMapping = {0, 1, 16, 21, -1, -1, -1, -1, 19};
+#else
 ControllerMapping g_ControllerMapping = {0, 1, 2, 4, -1, -1, -1, -1, 3};
+#endif
 
 u16 g_CurFrameRawInput;
 u16 g_CurFrameGameInput;
@@ -1654,6 +1662,9 @@ ZunResult Supervisor::LoadConfig(const char *configFilename)
             g_GameErrorContext.Log("コンフィグデータが異常でしたので再初期化しました\n");
             goto init;
         }
+#if defined(__PS2__) && !defined(TH07_PS2_FIXED_PAD)
+        Ps2PadSanitizeMapping(g_Supervisor.cfg.controllerMapping); // an old config holds PC button numbers
+#endif
         g_ControllerMapping = g_Supervisor.cfg.controllerMapping;
     }
     g_Supervisor.cfg.colorAddEmulation = 1;

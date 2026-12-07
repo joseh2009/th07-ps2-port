@@ -19,6 +19,17 @@
 #include "ReplayManager.hpp"
 #include "ScreenEffect.hpp"
 #include "SoundPlayer.hpp"
+#if defined(__PS2__) && !defined(TH07_PS2_NO_PAD_LEGEND)
+#include "Ps2PadLegend.inc"
+#define TH07_PS2_PAD_LEGEND_SURFACE (MAX_SURFACES - 1) // slot 0 is the menu background; this one is only the legend
+#define TH07_PS2_ICON_SIZE 20 // matches tools/make_pad_legend.py
+extern bool g_Ps2SurfaceRectAlpha;
+static bool g_Ps2KeyWait = false; // Key Config: true while the row under the cursor waits for the new button
+#ifndef TH07_PS2_ICON_DX
+#define TH07_PS2_ICON_DX 0
+#define TH07_PS2_ICON_DY -2
+#endif
+#endif
 #include "Supervisor.hpp"
 #include "ZunResult.hpp"
 #include "dxutil.hpp"
@@ -261,6 +272,10 @@ u32 MainMenu::OnUpdatePreInput()
                 return CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB;
             }
         }
+#ifdef TH07_PS2_PAD_LEGEND_SURFACE
+        if (this->selected != this->cursor)
+            g_Ps2KeyWait = false; // moving the cursor cancels a pending change
+#endif
         if (this->selected != this->cursor)
         {
             this->curDescriptionVm = &this->descriptionVms[this->cursor];
@@ -431,6 +446,9 @@ u32 MainMenu::OnUpdateOptionsMenu()
             this->menuSubState = MENU_SUBSTATE_SELECT_INIT;
             this->inputDelayTimer = 0;
             this->selected = -1;
+#ifdef TH07_PS2_PAD_LEGEND_SURFACE
+            g_Ps2KeyWait = false;
+#endif
         }
         this->menuSubState = MENU_SUBSTATE_SELECT_INPUT;
         for (i = 0; i < ARRAY_SIZE(g_OptionsStrings); i++)
@@ -878,7 +896,18 @@ u32 MainMenu::OnUpdateKeyConfig()
                 break;
             }
         }
-        if (btnPressed < 32 && g_LastJoystickInput != btnPressed)
+        bool canAssign = true;
+#ifdef TH07_PS2_PAD_LEGEND_SURFACE
+        // Two steps: press Cross on a row (its icon goes blank), then press the button that should replace it.
+        canAssign = g_Ps2KeyWait;
+        if (!g_Ps2KeyWait && btnPressed == 0 && g_LastJoystickInput != 0 && this->cursor <= MENU_CURSOR_KEYCONFIG_RIGHT)
+        {
+            g_Ps2KeyWait = true;
+            g_SoundPlayer.PlaySoundByIdx(SOUND_SELECT, 0);
+            g_SoundPlayer.ProcessQueues();
+        }
+#endif
+        if (canAssign && btnPressed < 32 && g_LastJoystickInput != btnPressed)
         {
             switch (this->cursor)
             {
@@ -921,6 +950,9 @@ u32 MainMenu::OnUpdateKeyConfig()
             default:
                 goto switchD_00457548_default;
             }
+#ifdef TH07_PS2_PAD_LEGEND_SURFACE
+            g_Ps2KeyWait = false;
+#endif
             g_SoundPlayer.PlaySoundByIdx(SOUND_SELECT, 0);
             g_SoundPlayer.ProcessQueues();
         }
@@ -981,6 +1013,11 @@ u32 MainMenu::OnUpdateKeyConfig()
 
 ZunResult MainMenu::UpdateMenuDigits(AnmVm *vm, i16 number)
 {
+#ifdef TH07_PS2_PAD_LEGEND_SURFACE
+    vm->active = 0; // the pad button sprite is drawn instead of the number (OnDraw)
+    vm[1].active = 0;
+    return ZUN_SUCCESS;
+#endif
     if (number < 0)
     {
         vm->active = 0;
@@ -2287,6 +2324,39 @@ u32 MainMenu::OnDraw(MainMenu *arg)
 
     g_AnmManager->SetTexture(0);
     g_AnmManager->CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
+#ifdef TH07_PS2_PAD_LEGEND_SURFACE
+    // Key Config: instead of the button number, the sprite of the assigned pad button (icons embedded in the ELF)
+    // is drawn where the digits were. Loaded on entering the screen, freed on leaving it.
+    if (arg->menuState == MENU_STATE_KEY_CONFIG)
+    {
+        if (!g_AnmManager->surfacesBis[TH07_PS2_PAD_LEGEND_SURFACE])
+        {
+            g_AnmManager->LoadSurfaceFromMemory(TH07_PS2_PAD_LEGEND_SURFACE, g_Ps2PadLegendPng,
+                                                (i32)sizeof(g_Ps2PadLegendPng));
+        }
+        // the game's row order: shoot, bomb, focus, skip, menu, up, down, left, right
+        const i16 rowIdx[9] = {arg->controlMapping.shootButton, arg->controlMapping.bombButton,
+                               arg->controlMapping.focusButton, arg->controlMapping.skipButton,
+                               arg->controlMapping.menuButton,  arg->controlMapping.upButton,
+                               arg->controlMapping.downButton,  arg->controlMapping.leftButton,
+                               arg->controlMapping.rightButton};
+        for (i32 r = 0; r < 9; r++)
+        {
+            const AnmVm *dv = &arg->vms[47 + r * 2]; // the digit sprites the game uses on this row
+            if (rowIdx[r] < 0 || rowIdx[r] >= 22 || (g_Ps2KeyWait && r == arg->cursor))
+                continue; // unassigned, or blank while waiting for the new button
+            g_Ps2SurfaceRectAlpha = true;
+            g_AnmManager->DrawEndingRect(TH07_PS2_PAD_LEGEND_SURFACE, (i32)dv->pos.x + TH07_PS2_ICON_DX,
+                                         (i32)dv->pos.y + TH07_PS2_ICON_DY, 0, rowIdx[r] * TH07_PS2_ICON_SIZE,
+                                         TH07_PS2_ICON_SIZE, TH07_PS2_ICON_SIZE);
+            g_Ps2SurfaceRectAlpha = false;
+        }
+    }
+    else if (g_AnmManager->surfacesBis[TH07_PS2_PAD_LEGEND_SURFACE])
+    {
+        g_AnmManager->ReleaseSurface(TH07_PS2_PAD_LEGEND_SURFACE);
+    }
+#endif
     switch (arg->menuState)
     {
     case MENU_STATE_SELECT_REPLAY:

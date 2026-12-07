@@ -157,6 +157,7 @@ struct AnmManager
     i32 LoadAnms(i32 anmIdx, const char *path, i32 spriteIdxOffset);
     void LoadSprite(u32 spriteIdx, AnmLoadedSprite *sprite);
     ZunResult LoadSurface(i32 surfaceIdx, const char *path);
+    ZunResult LoadSurfaceFromMemory(i32 surfaceIdx, const void *data, i32 size); // PNG/JPG already in memory
     ZunResult LoadTexture(i32 textureIdx, const char *texturePath, u32 colorKey);
     ZunResult LoadTextureAlphaChannel(i32 textureIdx, const char *texturePath);
     ZunResult LoadTextureEmbedded(u32 textureIdx, ZunImageInfoEmbedded *imageInfo);
