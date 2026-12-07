@@ -22,9 +22,10 @@
 #if defined(__PS2__) && !defined(TH07_PS2_NO_PAD_LEGEND)
 #include "Ps2PadLegend.inc"
 #define TH07_PS2_PAD_LEGEND_SURFACE (MAX_SURFACES - 1) // slot 0 is the menu background; this one is only the legend
-#ifndef TH07_PS2_PAD_LEGEND_X
-#define TH07_PS2_PAD_LEGEND_X 476
-#define TH07_PS2_PAD_LEGEND_Y 118
+#define TH07_PS2_ICON_SIZE 20 // matches tools/make_pad_legend.py
+#ifndef TH07_PS2_ICON_DX
+#define TH07_PS2_ICON_DX 0
+#define TH07_PS2_ICON_DY -2
 #endif
 #endif
 #include "Supervisor.hpp"
@@ -989,6 +990,11 @@ u32 MainMenu::OnUpdateKeyConfig()
 
 ZunResult MainMenu::UpdateMenuDigits(AnmVm *vm, i16 number)
 {
+#ifdef TH07_PS2_PAD_LEGEND_SURFACE
+    vm->active = 0; // the pad button sprite is drawn instead of the number (OnDraw)
+    vm[1].active = 0;
+    return ZUN_SUCCESS;
+#endif
     if (number < 0)
     {
         vm->active = 0;
@@ -2296,8 +2302,8 @@ u32 MainMenu::OnDraw(MainMenu *arg)
     g_AnmManager->SetTexture(0);
     g_AnmManager->CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
 #ifdef TH07_PS2_PAD_LEGEND_SURFACE
-    // Key Config: the pad legend (embedded in the ELF) shows which number is which button. Loaded on entering the
-    // screen, freed on leaving it, so it costs about 150 KB only while it is on screen.
+    // Key Config: instead of the button number, the sprite of the assigned pad button (icons embedded in the ELF)
+    // is drawn where the digits were. Loaded on entering the screen, freed on leaving it.
     if (arg->menuState == MENU_STATE_KEY_CONFIG)
     {
         if (!g_AnmManager->surfacesBis[TH07_PS2_PAD_LEGEND_SURFACE])
@@ -2305,8 +2311,21 @@ u32 MainMenu::OnDraw(MainMenu *arg)
             g_AnmManager->LoadSurfaceFromMemory(TH07_PS2_PAD_LEGEND_SURFACE, g_Ps2PadLegendPng,
                                                 (i32)sizeof(g_Ps2PadLegendPng));
         }
-        g_AnmManager->CopySurfaceToBackBuffer(TH07_PS2_PAD_LEGEND_SURFACE, 0, 0, TH07_PS2_PAD_LEGEND_X,
-                                              TH07_PS2_PAD_LEGEND_Y);
+        // the game's row order: shoot, bomb, focus, skip, menu, up, down, left, right
+        const i16 rowIdx[9] = {arg->controlMapping.shootButton, arg->controlMapping.bombButton,
+                               arg->controlMapping.focusButton, arg->controlMapping.skipButton,
+                               arg->controlMapping.menuButton,  arg->controlMapping.upButton,
+                               arg->controlMapping.downButton,  arg->controlMapping.leftButton,
+                               arg->controlMapping.rightButton};
+        for (i32 r = 0; r < 9; r++)
+        {
+            const AnmVm *dv = &arg->vms[47 + r * 2]; // the digit sprites the game uses on this row
+            if (rowIdx[r] < 0 || rowIdx[r] >= 22)
+                continue;
+            g_AnmManager->DrawEndingRect(TH07_PS2_PAD_LEGEND_SURFACE, (i32)dv->pos.x + TH07_PS2_ICON_DX,
+                                         (i32)dv->pos.y + TH07_PS2_ICON_DY, 0, rowIdx[r] * TH07_PS2_ICON_SIZE,
+                                         TH07_PS2_ICON_SIZE, TH07_PS2_ICON_SIZE);
+        }
     }
     else if (g_AnmManager->surfacesBis[TH07_PS2_PAD_LEGEND_SURFACE])
     {
