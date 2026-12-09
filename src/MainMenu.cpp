@@ -2600,6 +2600,13 @@ ZunResult MainMenu::DeletedCallback(MainMenu *arg)
         g_AnmManager->ReleaseAnm(i);
     }
     g_AnmManager->ReleaseSurface(0);
+#ifdef TH07_PS2_PAD_LEGEND_SURFACE
+    // The Key Config button icons are normally freed when that screen is left, but the menu can be closed from there
+    // by other routes (the L3 menu jumping to a stage or the ending); never leave them loaded.
+    if (g_AnmManager->surfacesBis[TH07_PS2_PAD_LEGEND_SURFACE])
+        g_AnmManager->ReleaseSurface(TH07_PS2_PAD_LEGEND_SURFACE);
+    g_Ps2KeyWait = false;
+#endif
     g_Chain.Cut(arg->drawChain);
     arg->drawChain = NULL;
     arg->Release();
