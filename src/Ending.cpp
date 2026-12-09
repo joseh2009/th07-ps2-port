@@ -10,6 +10,27 @@
 #include "ScreenEffect.hpp"
 #include "Supervisor.hpp"
 
+#if defined(__PS2__) && defined(TH07_PS2_ENDING_LOG)
+// Diagnostic: appends the EE heap state to ending_log.txt (game folder) at each step of the ending, flushed at once
+// so it survives a freeze. Look for the step after which the numbers stop or "free" gets small.
+#include <malloc.h>
+#include <stdio.h>
+extern size_t g_Ps2TexBytes;
+static void EndingLog(const char *what, const char *arg)
+{
+    struct mallinfo mi = mallinfo();
+    FILE *f = fopen("ending_log.txt", "a");
+    if (!f)
+        return;
+    fprintf(f, "%-12s %-28s heap used %dK free %dK arena %dK tex %dK\n", what, arg ? arg : "", (int)(mi.uordblks / 1024),
+            (int)(mi.fordblks / 1024), (int)(mi.arena / 1024), (int)(g_Ps2TexBytes / 1024));
+    fclose(f);
+}
+#define ENDING_LOG(w, a) EndingLog(w, a)
+#else
+#define ENDING_LOG(w, a) ((void)0)
+#endif
+
 const char *g_BadEndingPaths[3] = {
     "data/end00b.end",
     "data/end10b.end",
@@ -214,10 +235,13 @@ ZunResult Ending::ParseEndFile()
             switch (*this->endFileDataPtr)
             {
             case 'b':
+                ENDING_LOG("surface-pre", this->endFileDataPtr + 1);
                 if (g_AnmManager->LoadSurface(0, this->endFileDataPtr + 1) != ZUN_SUCCESS)
                 {
+                    ENDING_LOG("surface-FAIL", this->endFileDataPtr + 1);
                     return ZUN_ERROR;
                 }
+                ENDING_LOG("surface-ok", this->endFileDataPtr + 1);
                 break;
             case 'a':
                 this->endFileDataPtr++;
@@ -239,8 +263,10 @@ ZunResult Ending::ParseEndFile()
                 this->backgroundPos.y = (f32)ReadEndFileParameter();
                 break;
             case 'F':
+                ENDING_LOG("next-script", this->endFileDataPtr + 1);
                 if (LoadEnding(this->endFileDataPtr + 1) != ZUN_SUCCESS)
                 {
+                    ENDING_LOG("script-FAIL", this->endFileDataPtr + 1);
                     return ZUN_ERROR;
                 }
                 index = 0;
@@ -422,7 +448,9 @@ ZunResult Ending::AddedCallback(Ending *arg)
 
     g_GameManager.finished = 1;
     g_Supervisor.isInEnding = TRUE;
+    ENDING_LOG("ending-start", NULL);
     g_AnmManager->LoadAnms(ANM_FILE_STAFF, "data/staff01.anm", ANM_OFFSET_STAFF);
+    ENDING_LOG("staff-anm", NULL);
     g_AnmManager->SetTexture(0);
     g_AnmManager->SetSprite(NULL);
     g_AnmManager->SetBlendMode(255);
@@ -458,8 +486,10 @@ ZunResult Ending::AddedCallback(Ending *arg)
         endingPath = g_NormalEndingPaths[g_GameManager.shotTypeAndCharacter];
     }
 
+    ENDING_LOG("first-script", endingPath);
     if (arg->LoadEnding(endingPath))
     {
+        ENDING_LOG("script-FAIL", endingPath);
         return ZUN_ERROR;
     }
 
