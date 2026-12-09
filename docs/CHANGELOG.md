@@ -14,6 +14,6 @@ console" column says; measurements come from photos of the R3 panel.
 | v33 | GS pipeline (test) | Yes: title without logo and text; marked broken |
 | **v34** | v32 plus the bomb clear box shortcut in the bullet update | Yes: FPS 40 to 56 in a bullet scene; `BulletManager::OnUpdate` 10.7 ms to 1.6 to 2.1 ms |
 | v35 | Nearest filter (test, `TH07_PS2_NEAREST_FILTER`) | Inconclusive (different scene); dropped |
-| v36 to v38 | Customisable pad controls in Key Config plus the button sprites embedded in the ELF (v37 shows them instead of the numbers; v38: transparent background, and a change is two steps: Cross on the row, then the new button) (`TH07_PS2_FIXED_PAD` restores the old fixed layout, `TH07_PS2_NO_PAD_LEGEND` drops the sprites) | Yes: works (v38) |
+| v36 to v38 | Customisable pad controls in Key Config plus the button sprites embedded in the ELF (v37 shows them instead of the numbers; v38: transparent background, and a change is two steps: Cross on the row, then the new button) (`TH07_PS2_FIXED_PAD` restores the old fixed layout, `TH07_PS2_NO_PAD_LEGEND` drops the sprites) | Yes: works (v38); v39: direction rows show the d-pad and stick icons, icons moved down 9 px |
 
 Recommended stable version: **v34** (v38 adds the customisable controls and was confirmed on console).

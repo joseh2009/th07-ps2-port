@@ -27,7 +27,7 @@ extern bool g_Ps2SurfaceRectAlpha;
 static bool g_Ps2KeyWait = false; // Key Config: true while the row under the cursor waits for the new button
 #ifndef TH07_PS2_ICON_DX
 #define TH07_PS2_ICON_DX 0
-#define TH07_PS2_ICON_DY -2
+#define TH07_PS2_ICON_DY 7 // measured on a screenshot: the icons sat about 9 px above the row text
 #endif
 #endif
 #include "Supervisor.hpp"
@@ -2340,16 +2340,36 @@ u32 MainMenu::OnDraw(MainMenu *arg)
                                arg->controlMapping.menuButton,  arg->controlMapping.upButton,
                                arg->controlMapping.downButton,  arg->controlMapping.leftButton,
                                arg->controlMapping.rightButton};
+        // Direction rows always show their fixed inputs (d-pad, then left stick) and, after them, any extra button the
+        // player assigned. Their digit sprites are hidden and may not be positioned, so the row y is extrapolated from
+        // the first and fifth rows.
+        static const u8 s_dpad[4] = {7, 4, 6, 5};   // up, down, left, right
+        static const u8 s_stick[4] = {15, 12, 14, 13};
+        const f32 x0 = arg->vms[47].pos.x;
+        const f32 y0 = arg->vms[47].pos.y;
+        const f32 dy = (arg->vms[47 + 8].pos.y - y0) / 4.0f;
         for (i32 r = 0; r < 9; r++)
         {
-            const AnmVm *dv = &arg->vms[47 + r * 2]; // the digit sprites the game uses on this row
-            if (rowIdx[r] < 0 || rowIdx[r] >= 22 || (g_Ps2KeyWait && r == arg->cursor))
-                continue; // unassigned, or blank while waiting for the new button
-            g_Ps2SurfaceRectAlpha = true;
-            g_AnmManager->DrawEndingRect(TH07_PS2_PAD_LEGEND_SURFACE, (i32)dv->pos.x + TH07_PS2_ICON_DX,
-                                         (i32)dv->pos.y + TH07_PS2_ICON_DY, 0, rowIdx[r] * TH07_PS2_ICON_SIZE,
-                                         TH07_PS2_ICON_SIZE, TH07_PS2_ICON_SIZE);
-            g_Ps2SurfaceRectAlpha = false;
+            if (g_Ps2KeyWait && r == arg->cursor)
+                continue; // blank while waiting for the new button
+            i32 icons[3];
+            i32 n = 0;
+            if (r >= 5)
+            {
+                icons[n++] = s_dpad[r - 5];
+                icons[n++] = s_stick[r - 5];
+            }
+            if (rowIdx[r] >= 0 && rowIdx[r] < 22)
+                icons[n++] = rowIdx[r];
+            for (i32 k = 0; k < n; k++)
+            {
+                g_Ps2SurfaceRectAlpha = true;
+                g_AnmManager->DrawEndingRect(TH07_PS2_PAD_LEGEND_SURFACE,
+                                             (i32)x0 + TH07_PS2_ICON_DX + k * (TH07_PS2_ICON_SIZE + 4),
+                                             (i32)(y0 + dy * r) + TH07_PS2_ICON_DY, 0,
+                                             icons[k] * TH07_PS2_ICON_SIZE, TH07_PS2_ICON_SIZE, TH07_PS2_ICON_SIZE);
+                g_Ps2SurfaceRectAlpha = false;
+            }
         }
     }
     else if (g_AnmManager->surfacesBis[TH07_PS2_PAD_LEGEND_SURFACE])
