@@ -359,6 +359,60 @@ def run_cli(args):
     return 0
 
 
+# Cores do tema escuro da janela
+BG = "#14161b"        # fundo da janela
+PANEL = "#1c2027"     # caixas e campos
+FIELD = "#0f1115"     # campos de texto e log
+FG = "#e6e9ef"        # texto
+MUTED = "#8b93a3"     # texto secundário
+ACCENT = "#7aa2f7"    # destaque (botão, barra, seleção)
+ACCENT_HI = "#9db9fa"
+BORDER = "#2b303a"
+
+
+def apply_dark_theme(root, ttk):
+    """Tema escuro com o 'clam' (existe em todo tkinter e aceita cores)."""
+    style = ttk.Style(root)
+    try:
+        style.theme_use("clam")
+    except Exception:
+        pass
+    root.configure(bg=BG)
+    style.configure(".", background=BG, foreground=FG, fieldbackground=FIELD, bordercolor=BORDER,
+                    lightcolor=BORDER, darkcolor=BORDER, troughcolor=PANEL, focuscolor=BG,
+                    font=("Segoe UI", 10))
+    style.configure("TFrame", background=BG)
+    style.configure("Card.TFrame", background=PANEL)
+    style.configure("TLabel", background=BG, foreground=FG)
+    style.configure("Card.TLabel", background=PANEL, foreground=FG)
+    style.configure("Muted.TLabel", background=PANEL, foreground=MUTED, font=("Segoe UI", 9))
+    style.configure("Title.TLabel", background=BG, foreground=FG, font=("Segoe UI", 16, "bold"))
+    style.configure("Sub.TLabel", background=BG, foreground=MUTED, font=("Segoe UI", 9))
+    style.configure("TEntry", fieldbackground=FIELD, foreground=FG, insertcolor=FG, padding=6)
+    style.map("TEntry", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)],
+              darkcolor=[("focus", ACCENT)])
+    style.configure("TCombobox", fieldbackground=FIELD, background=PANEL, foreground=FG, arrowcolor=FG,
+                    padding=5)
+    style.map("TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", FG)],
+              selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", FG)],
+              bordercolor=[("focus", ACCENT)])
+    root.option_add("*TCombobox*Listbox.background", PANEL)
+    root.option_add("*TCombobox*Listbox.foreground", FG)
+    root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+    root.option_add("*TCombobox*Listbox.selectForeground", BG)
+    style.configure("TButton", background=PANEL, foreground=FG, bordercolor=BORDER, padding=(12, 6),
+                    relief="flat")
+    style.map("TButton", background=[("active", BORDER), ("disabled", BG)],
+              foreground=[("disabled", MUTED)])
+    style.configure("Accent.TButton", background=ACCENT, foreground=BG, bordercolor=ACCENT,
+                    font=("Segoe UI", 10, "bold"), padding=(18, 8))
+    style.map("Accent.TButton", background=[("active", ACCENT_HI), ("disabled", BORDER)],
+              foreground=[("disabled", MUTED)], bordercolor=[("active", ACCENT_HI)])
+    style.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor=PANEL, bordercolor=BORDER,
+                    lightcolor=ACCENT, darkcolor=ACCENT, thickness=10)
+    style.configure("Vertical.TScrollbar", background=PANEL, troughcolor=BG, bordercolor=BG, arrowcolor=MUTED)
+
+
 def run_gui():
     try:
         import tkinter as tk
@@ -370,10 +424,21 @@ def run_gui():
 
     root = tk.Tk()
     root.title("Touhou 7 - reduzir th07.dat")
-    root.minsize(620, 470)
-    frm = ttk.Frame(root, padding=12)
-    frm.pack(fill="both", expand=True)
-    frm.columnconfigure(1, weight=1)
+    root.minsize(680, 560)
+    apply_dark_theme(root, ttk)
+
+    outer = ttk.Frame(root, padding=(22, 18, 22, 18))
+    outer.pack(fill="both", expand=True)
+    outer.columnconfigure(0, weight=1)
+    outer.rowconfigure(3, weight=1)
+
+    ttk.Label(outer, text="Reduzir texturas do th07.dat", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+    ttk.Label(outer, text="Usa o SEU th07.dat e grava um arquivo novo. O original não é alterado.",
+              style="Sub.TLabel").grid(row=1, column=0, sticky="w", pady=(2, 12))
+
+    card = ttk.Frame(outer, style="Card.TFrame", padding=16)
+    card.grid(row=2, column=0, sticky="ew")
+    card.columnconfigure(1, weight=1)
 
     in_var = tk.StringVar()
     out_var = tk.StringVar()
@@ -395,33 +460,44 @@ def run_gui():
         if path:
             out_var.set(path)
 
-    ttk.Label(frm, text="th07.dat original (o seu):").grid(row=0, column=0, sticky="w", pady=4)
-    ttk.Entry(frm, textvariable=in_var).grid(row=0, column=1, sticky="ew", padx=6)
-    ttk.Button(frm, text="Procurar...", command=browse_in).grid(row=0, column=2)
+    ttk.Label(card, text="th07.dat original (o seu)", style="Card.TLabel").grid(row=0, column=0, sticky="w", pady=6)
+    ttk.Entry(card, textvariable=in_var).grid(row=0, column=1, sticky="ew", padx=10)
+    ttk.Button(card, text="Procurar...", command=browse_in).grid(row=0, column=2)
 
-    ttk.Label(frm, text="Salvar como:").grid(row=1, column=0, sticky="w", pady=4)
-    ttk.Entry(frm, textvariable=out_var).grid(row=1, column=1, sticky="ew", padx=6)
-    ttk.Button(frm, text="Procurar...", command=browse_out).grid(row=1, column=2)
+    ttk.Label(card, text="Salvar como", style="Card.TLabel").grid(row=1, column=0, sticky="w", pady=6)
+    ttk.Entry(card, textvariable=out_var).grid(row=1, column=1, sticky="ew", padx=10)
+    ttk.Button(card, text="Procurar...", command=browse_out).grid(row=1, column=2)
 
-    ttk.Label(frm, text="Tamanho da redução:").grid(row=2, column=0, sticky="w", pady=4)
-    ttk.Combobox(frm, textvariable=factor_var, values=["0.5", "0.75"], width=8, state="readonly").grid(
-        row=2, column=1, sticky="w", padx=6)
-    ttk.Label(frm, text="0.5 = metade do tamanho (recomendado). 0.75 quase não economiza memória.").grid(
-        row=3, column=1, columnspan=2, sticky="w", padx=6)
+    ttk.Label(card, text="Tamanho da redução", style="Card.TLabel").grid(row=2, column=0, sticky="w", pady=(14, 2))
+    ttk.Combobox(card, textvariable=factor_var, values=["0.5", "0.75"], width=8, state="readonly").grid(
+        row=2, column=1, sticky="w", padx=10, pady=(14, 2))
+    ttk.Label(card, text="0.5 = metade do tamanho (recomendado). 0.75 quase não economiza memória.",
+              style="Muted.TLabel").grid(row=3, column=1, columnspan=2, sticky="w", padx=10)
 
-    ttk.Label(frm, text="Só texturas com lado maior ou igual a:").grid(row=4, column=0, sticky="w", pady=4)
-    ttk.Combobox(frm, textvariable=side_var, values=["512", "256", "128"], width=8, state="readonly").grid(
-        row=4, column=1, sticky="w", padx=6)
+    ttk.Label(card, text="Só texturas com lado maior ou igual a", style="Card.TLabel").grid(
+        row=4, column=0, sticky="w", pady=(14, 2))
+    ttk.Combobox(card, textvariable=side_var, values=["512", "256", "128"], width=8, state="readonly").grid(
+        row=4, column=1, sticky="w", padx=10, pady=(14, 2))
 
-    bar = ttk.Progressbar(frm, mode="determinate")
-    bar.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(10, 4))
+    log_frame = ttk.Frame(outer)
+    log_frame.grid(row=3, column=0, sticky="nsew", pady=(14, 0))
+    log_frame.columnconfigure(0, weight=1)
+    log_frame.rowconfigure(1, weight=1)
 
-    log_box = tk.Text(frm, height=14, wrap="word", state="disabled")
-    log_box.grid(row=6, column=0, columnspan=3, sticky="nsew")
-    frm.rowconfigure(6, weight=1)
+    bar = ttk.Progressbar(log_frame, mode="determinate")
+    bar.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 8))
 
-    start_btn = ttk.Button(frm, text="Reduzir")
-    start_btn.grid(row=7, column=0, columnspan=3, pady=(8, 0))
+    log_box = tk.Text(log_frame, height=12, wrap="word", state="disabled", bg=FIELD, fg=FG,
+                      insertbackground=FG, selectbackground=ACCENT, selectforeground=BG, relief="flat",
+                      highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER,
+                      font=("Consolas", 9), padx=10, pady=8)
+    log_box.grid(row=1, column=0, sticky="nsew")
+    scroll = ttk.Scrollbar(log_frame, orient="vertical", command=log_box.yview)
+    scroll.grid(row=1, column=1, sticky="ns")
+    log_box.configure(yscrollcommand=scroll.set)
+
+    start_btn = ttk.Button(outer, text="Reduzir", style="Accent.TButton")
+    start_btn.grid(row=4, column=0, pady=(14, 0))
 
     msgs = queue.Queue()
 
