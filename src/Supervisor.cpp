@@ -806,6 +806,27 @@ ZunResult Supervisor::AddedCallback(Supervisor *arg)
     // picture. Set it here to get exactly what the probe used to leave behind.
     g_Supervisor.vsyncDisabled = TRUE;
     g_Supervisor.isInEnding = TRUE;
+#ifndef TH07_PS2_NO_LOGO
+    // The start-up logo of the original game (the "Curtain Fire Shooting Game" picture) is shown again, without the
+    // probe: drawn into both buffers (so double buffering cannot flash an old picture), held for a short time, and then
+    // left on screen by the front buffer while the rest of the boot (sound effects, fonts) keeps loading.
+    // TH07_PS2_NO_LOGO goes back to the plain skip, TH07_PS2_LOGO_MS sets the hold time (default 1200).
+    if (g_AnmManager->LoadSurface(0, "data/title/th07logo.jpg") == ZUN_SUCCESS)
+    {
+#ifndef TH07_PS2_LOGO_MS
+#define TH07_PS2_LOGO_MS 1200
+#endif
+        const u64 logoStart = SDL_GetTicks64();
+        i = 0;
+        while (i < 4 || SDL_GetTicks64() - logoStart < TH07_PS2_LOGO_MS)
+        {
+            g_AnmManager->CopySurfaceToBackBuffer(0, 0, 0, 0, 0);
+            g_Supervisor.gfxDevice->SwapBuffers();
+            i++;
+        }
+        g_AnmManager->ReleaseSurface(0);
+    }
+#endif
 #else
     g_AnmManager->LoadSurface(0, "data/title/th07logo.jpg");
     g_Supervisor.isInEnding = TRUE;
