@@ -272,10 +272,6 @@ u32 MainMenu::OnUpdatePreInput()
                 return CHAIN_CALLBACK_RESULT_CONTINUE_AND_REMOVE_JOB;
             }
         }
-#ifdef TH07_PS2_PAD_LEGEND_SURFACE
-        if (this->selected != this->cursor)
-            g_Ps2KeyWait = false; // moving the cursor cancels a pending change
-#endif
         if (this->selected != this->cursor)
         {
             this->curDescriptionVm = &this->descriptionVms[this->cursor];
@@ -845,6 +841,9 @@ u32 MainMenu::OnUpdateKeyConfig()
     case MENU_SUBSTATE_SELECT_INPUT:
         if (MoveCursorVertical(ARRAY_SIZE_SIGNED(g_KeyConfigStrings)))
         {
+#ifdef TH07_PS2_PAD_LEGEND_SURFACE
+            g_Ps2KeyWait = false; // moving the cursor cancels a pending change
+#endif
             for (i = 0; i < ARRAY_SIZE_SIGNED(g_KeyConfigStrings); i++)
             {
                 g_AnmManager->SetActiveSprite(&this->vms[i + 35],
@@ -907,6 +906,9 @@ u32 MainMenu::OnUpdateKeyConfig()
             g_SoundPlayer.ProcessQueues();
         }
 #endif
+#ifdef TH07_PS2_PAD_LEGEND_SURFACE
+        const ControllerMapping mappingBefore = this->controlMapping;
+#endif
         if (canAssign && btnPressed < 32 && g_LastJoystickInput != btnPressed)
         {
             switch (this->cursor)
@@ -952,6 +954,11 @@ u32 MainMenu::OnUpdateKeyConfig()
             }
 #ifdef TH07_PS2_PAD_LEGEND_SURFACE
             g_Ps2KeyWait = false;
+            // A swap can hand the old value (-1 on a direction row) to shoot, bomb or pause: refuse it, or that
+            // button would stay dead after saving.
+            if (this->controlMapping.shootButton < 0 || this->controlMapping.bombButton < 0 ||
+                this->controlMapping.menuButton < 0)
+                this->controlMapping = mappingBefore;
 #endif
             g_SoundPlayer.PlaySoundByIdx(SOUND_SELECT, 0);
             g_SoundPlayer.ProcessQueues();
@@ -990,7 +997,12 @@ u32 MainMenu::OnUpdateKeyConfig()
             case MENU_CURSOR_KEYCONFIG_RESET:
                 g_SoundPlayer.PlaySoundByIdx(SOUND_SELECT, 0);
                 g_SoundPlayer.ProcessQueues();
+#if defined(__PS2__) && !defined(TH07_PS2_FIXED_PAD)
+                // g_ControllerMapping holds the saved mapping after boot, so Reset needs the real PS2 defaults
+                this->controlMapping = ControllerMapping{0, 1, 16, 21, -1, -1, -1, -1, 19};
+#else
                 this->controlMapping = g_ControllerMapping;
+#endif
                 g_Supervisor.cfg.shotSlow = 1;
                 break;
             case MENU_CURSOR_KEYCONFIG_EXIT:
@@ -2601,6 +2613,8 @@ ZunResult MainMenu::DeletedCallback(MainMenu *arg)
     }
     g_AnmManager->ReleaseSurface(0);
 #ifdef TH07_PS2_PAD_LEGEND_SURFACE
+    if (arg->menuState == MENU_STATE_KEY_CONFIG)
+        g_Supervisor.cfg.controllerMapping = arg->controlMapping; // closed from Key Config: do not keep up/down at -1
     // The Key Config button icons are normally freed when that screen is left, but the menu can be closed from there
     // by other routes (the L3 menu jumping to a stage or the ending); never leave them loaded.
     if (g_AnmManager->surfacesBis[TH07_PS2_PAD_LEGEND_SURFACE])

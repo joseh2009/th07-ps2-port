@@ -94,6 +94,7 @@ u8 *FileSystem::OpenFile(const char *filepath, i32 isExternalResource)
     fseek(file, 0, SEEK_SET);
     if (fread(buf, 1, fsize, file) != fsize)
     {
+        free(buf);
         fclose(file);
         return NULL;
     }

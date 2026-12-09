@@ -119,6 +119,7 @@ u16 Ps2Pad::GetButtons()
     if (state != PAD_STATE_STABLE && state != PAD_STATE_FINDCTP1 && state != PAD_STATE_EXECCMD)
     {
         g_Ps2PadHeld = 0x20000 | (u32)state; // diagnostic: pad not ready yet
+        s_RawMask = 0;
         return 0;
     }
 
@@ -126,6 +127,7 @@ u16 Ps2Pad::GetButtons()
     if (padRead(0, 0, &pad) == 0)
     {
         g_Ps2PadHeld = 0x10000; // diagnostic: padRead returned no data
+        s_RawMask = 0;
         return 0;
     }
 
