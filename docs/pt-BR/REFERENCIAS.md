@@ -9,7 +9,6 @@ Estes projetos não estão copiados neste repositório. Cada um tem a sua própr
 | makmal0962/th06-ps2 | https://github.com/makmal0962/th06-ps2 | Port do Touhou 6 para PS2 com ps2sdk, SDL2 e ps2gl. Referência de build. |
 | sammwyy/th06-ps2 | https://github.com/sammwyy/th06-ps2 | Port PS2 com backend gsKit próprio. Referência de backend. |
 | N0zoM1z0/th07 | https://github.com/N0zoM1z0/th07 | Fork do some100/th07. Usado como consulta. |
-| TH06.ELF e th06.asm | Arquivos locais (não publicados aqui) | ELF do Touhou 6 para PS2 e a desmontagem dele. Sem autoria identificada. |
 
 Ferramentas externas: ps2dev, PS2SDK, gsKit, audsrv (IRX embutido), PCSX2 (emulador usado nos testes), THTK (thdat e thanm), Pillow (Python, usado pelo redutor de .dat).
 

@@ -449,12 +449,6 @@ referencia, isso esta escrito.
    .agents) e notas de matching. Usado como consulta; nao entrou no
    codigo do port.
 
-6) TH06.ELF e th06.asm  (BINARIO DE REFERENCIA)
-   Copia local: ref06/
-   Um ELF do Touhou 6 para PS2 e a desmontagem dele (th06.asm). Serviu
-   para conferir como o gsKit monta a fila de comandos no ELF de
-   referencia. Nao ha autoria identificada nesses arquivos.
-
 Ferramentas e bibliotecas externas:
   - ps2dev / PS2SDK / gsKit: toolchain MIPS para EE e IOP, bibliotecas
     de sistema e o driver de GS usado pelo backend PS2GS.
